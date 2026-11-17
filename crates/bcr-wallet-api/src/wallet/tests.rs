@@ -978,6 +978,40 @@ async fn prepared_payments_unknown_id_keeps_entries() {
 }
 
 #[tokio::test]
+async fn prepared_payments_cap_is_per_kind() {
+    let wlt = wallet(wallet_ctx()).await;
+    let tokens: Vec<Uuid> = (0..16).map(|_| Uuid::new_v4()).collect();
+    let mk = |pid: Uuid, ptype| PayReference {
+        request_id: pid,
+        unit: CurrencyUnit::Sat,
+        fees: TransactionFees::default(),
+        ptype,
+        memo: None,
+    };
+    for pid in &tokens {
+        wlt.read()
+            .await
+            .current_payments
+            .insert(*pid, mk(*pid, WalletPaymentType::Token));
+    }
+    let melt = Uuid::new_v4();
+    wlt.read()
+        .await
+        .current_payments
+        .insert(melt, mk(melt, WalletPaymentType::OnChain));
+    let mut lost = 0;
+    for p in &tokens {
+        if wlt.read().await.current_payments.take(*p).is_none() {
+            lost += 1;
+        }
+    }
+    assert_eq!(
+        lost, 0,
+        "{lost} of 16 prepared token payments evicted by one melt prepare (cap is per kind)"
+    );
+}
+
+#[tokio::test]
 async fn protest_resolved_melt_stores_txid() {
     let mut ctx = wallet_ctx();
     let quote_id = Uuid::new_v4();
