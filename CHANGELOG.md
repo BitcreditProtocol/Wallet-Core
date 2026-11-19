@@ -1,6 +1,6 @@
 # 0.9.19
 
-* TBD
+* Send and melt protest transaction ids derive from the proofs' ys, a resolved mint protest uses its quote id and `store_tx` keeps an existing transaction, so a retry no longer records a duplicate
 
 # 0.9.18
 
