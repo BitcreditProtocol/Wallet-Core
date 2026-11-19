@@ -37,6 +37,7 @@
 * `wallet_dev_mode_get_detailed_balance` covers every unit, each entry carries its `unit`
 * Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
 * Rename `WalletErrorCode.NoDebitCurrencyInMint` to `DefaultUnitNotInMint` (breaking)
+* Send and melt protest transaction ids derive from the proofs' ys, a resolved mint protest uses its quote id and `store_tx` keeps an existing transaction, so a retry no longer records a duplicate
 
 # 0.9.18
 
