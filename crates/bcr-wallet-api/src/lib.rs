@@ -1100,6 +1100,57 @@ impl AppState {
         Ok(retried)
     }
 
+    // Reclaims the Nostr event a push notification names in the wallet it was sent to
+    pub async fn handle_push(
+        &self,
+        payload: bcr_wallet_transport::push::PushPayload,
+    ) -> Result<()> {
+        tracing::debug!("handle_push({})", payload.event_id);
+        let mut handled = Err(Error::WalletNotFound(payload.recipient.to_hex()));
+        for wallet_id in self.get_purse().ids().await {
+            let wallet = self.held_wallet(&wallet_id).await?;
+            let wallet = wallet.read().await;
+            if wallet.node_id().equals_npub(&payload.recipient) {
+                let result = wallet.handle_push(payload.event_id).await;
+                if handled.is_err() {
+                    handled = result;
+                }
+            }
+        }
+        handled
+    }
+
+    // Retries the reclaim of the wallet's Nostr events whose earlier reclaim failed
+    pub async fn wallet_retry_push_reclaims(&self, wallet_id: String) -> Result<usize> {
+        tracing::debug!("wallet_retry_push_reclaims({wallet_id})");
+        let wallet = self.held_wallet(&wallet_id).await?;
+        let wlt = wallet.read().await;
+        let retried = wlt.retry_push_reclaims().await?;
+        Ok(retried)
+    }
+
+    // Registers or replaces the wallet's device token at the relay
+    pub async fn wallet_register_push_token(
+        &self,
+        wallet_id: String,
+        request: bcr_wallet_transport::push::DeviceRequest,
+    ) -> Result<()> {
+        tracing::debug!("wallet_register_push_token({wallet_id})");
+        let wallet = self.held_wallet(&wallet_id).await?;
+        wallet.read().await.register_push_token(request).await
+    }
+
+    // Removes the wallet's device token from the relay
+    pub async fn wallet_unregister_push_token(
+        &self,
+        wallet_id: String,
+        request: bcr_wallet_transport::push::DeviceRequest,
+    ) -> Result<()> {
+        tracing::debug!("wallet_unregister_push_token({wallet_id})");
+        let wallet = self.held_wallet(&wallet_id).await?;
+        wallet.read().await.unregister_push_token(request).await
+    }
+
     // Refreshes the state of all pending transactions of the given wallet
     pub async fn wallet_refresh_txs(&self, wallet_id: String) -> Result<usize> {
         tracing::debug!("wallet_refresh_txs({wallet_id})");
@@ -1301,6 +1352,17 @@ impl AppState {
                     job_failed = true;
                     tracing::error!(
                         "Error running wallet_refresh_txs job for wallet {wallet_id}: {e}"
+                    );
+                }
+            };
+            match self.wallet_retry_push_reclaims(wallet_id.to_owned()).await {
+                Ok(retried) => {
+                    tracing::info!("Retried {retried} push reclaims for wallet {wallet_id}");
+                }
+                Err(e) => {
+                    job_failed = true;
+                    tracing::error!(
+                        "Error running wallet_retry_push_reclaims job for wallet {wallet_id}: {e}"
                     );
                 }
             };
@@ -1529,7 +1591,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
-    fn app_state_of(purse: Arc<purse::Purse<wallet::Wallet>>) -> Arc<AppState> {
+    pub(crate) fn app_state_of(purse: Arc<purse::Purse<wallet::Wallet>>) -> Arc<AppState> {
         let db_path = std::env::temp_dir().join(format!("wallet-core-{}.redb", Uuid::new_v4()));
         let db = create_db(&db_path).expect("can create the database");
         std::fs::remove_file(&db_path).expect("can unlink the open database");
