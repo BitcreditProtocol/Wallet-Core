@@ -24,8 +24,10 @@ pub async fn decrypt_push_preview(keys: &Keys, event: &Event) -> Result<Option<P
         .map(PushPreview::from))
 }
 
-fn sum_proofs(proofs: &[bcr_common::cashu::Proof]) -> u64 {
-    proofs.iter().map(|p| u64::from(p.amount)).sum()
+fn sum_proofs(proofs: &[bcr_common::cashu::Proof]) -> Option<u64> {
+    proofs
+        .iter()
+        .try_fold(0u64, |acc, p| acc.checked_add(u64::from(p.amount)))
 }
 
 impl From<NostrWalletEvent> for PushPreview {
@@ -33,13 +35,13 @@ impl From<NostrWalletEvent> for PushPreview {
         match event {
             NostrWalletEvent::Cdk18Payment { payload, .. } => Self {
                 kind: PushPreviewKind::Payment,
-                amount: Some(sum_proofs(&payload.proofs)),
+                amount: sum_proofs(&payload.proofs),
                 memo: payload.memo,
                 action: None,
             },
             NostrWalletEvent::ContactPayment { payload, .. } => Self {
                 kind: PushPreviewKind::Payment,
-                amount: Some(sum_proofs(&payload.proofs)),
+                amount: sum_proofs(&payload.proofs),
                 memo: payload.memo,
                 action: None,
             },
@@ -112,5 +114,17 @@ mod tests {
         assert_eq!(preview.kind, PushPreviewKind::PaymentRequest);
         assert_eq!(preview.amount, Some(21000));
         assert_eq!(preview.memo.as_deref(), Some("coffee"));
+    }
+
+    #[test]
+    fn sum_proofs_overflow_gives_no_amount() {
+        let mk = |amt: u64| -> bcr_common::cashu::Proof {
+            serde_json::from_str(&format!(
+                r#"{{"amount":{amt},"id":"00ad268c4d1f5826","secret":"s","C":"02698c4e2b5f9534cd0687d87513c759790cf829aa5739184a3e3735471fbda904"}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(sum_proofs(&[mk(u64::MAX), mk(1)]), None);
+        assert_eq!(sum_proofs(&[mk(20), mk(1)]), Some(21));
     }
 }
