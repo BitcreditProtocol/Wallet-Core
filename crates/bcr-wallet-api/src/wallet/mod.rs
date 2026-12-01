@@ -198,13 +198,13 @@ impl Wallet {
         Ok(tx_id)
     }
 
-    async fn update_status(&self, tx_id: Uuid, status: TransactionStatus) -> Result<()> {
-        let previous = self.tx_repo.update_status(tx_id, status).await?;
-        if previous != Some(status) {
+    async fn update_status(&self, tx_id: Uuid, status: TransactionStatus) -> Result<bool> {
+        let changed = self.tx_repo.update_status(tx_id, status).await? != Some(status);
+        if changed {
             self.emit(WalletEventKind::TransactionUpdated(tx_id));
             self.emit(WalletEventKind::BalanceUpdated);
         }
-        Ok(())
+        Ok(changed)
     }
 
     async fn link_txs(
@@ -1103,7 +1103,8 @@ impl Wallet {
                     states
                         .into_iter()
                         .filter(|s| matches!(s.state, cashu::State::Spent))
-                        .map(|s| s.y),
+                        .map(|s| s.y)
+                        .filter(|y| chunk.binary_search(y).is_ok()),
                 ),
                 Err(e) => tracing::error!("Error checking state of {} proofs: {e}", chunk.len()),
             }
@@ -1115,7 +1116,7 @@ impl Wallet {
             .filter(|tx| tx.ys.iter().any(|y| spent.contains(y)))
         {
             match self.update_status(tx.id, TransactionStatus::Settled).await {
-                Ok(()) => updated += 1,
+                Ok(settled) => updated += usize::from(settled),
                 Err(e) => tracing::error!("Error refreshing tx {}: {e}", tx.id),
             }
         }

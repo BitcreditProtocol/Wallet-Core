@@ -6877,3 +6877,60 @@ async fn refresh_txs_settles_nothing_when_check_state_fails() {
     let wlt = wallet(ctx).await;
     assert_eq!(wlt.read().await.refresh_txs().await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn refresh_txs_ignores_states_of_proofs_outside_the_checked_chunk() {
+    let txs: Vec<_> = (0..150).map(pending_tx).collect();
+    let all: Vec<_> = txs.iter().map(|tx| tx.ys[0]).collect();
+    let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut ctx = wallet_ctx();
+    ctx.journal.expect_load().returning(|| Ok(HashMap::new()));
+    ctx.tx_repo
+        .expect_list_txs()
+        .returning(move || Ok(txs.clone()));
+    ctx.client.expect_post_check_state().returning(move |_| {
+        if !failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(bcr_common::client::mint::Error::Internal("down".into()));
+        }
+        Ok(all
+            .iter()
+            .map(|y| cashu::ProofState {
+                y: *y,
+                state: cashu::State::Spent,
+                witness: None,
+            })
+            .collect())
+    });
+    ctx.tx_repo
+        .expect_update_status()
+        .returning(|_, _| Ok(None));
+    let wlt = wallet(ctx).await;
+    assert_eq!(wlt.read().await.refresh_txs().await.unwrap(), 50);
+}
+
+#[tokio::test]
+async fn refresh_txs_counts_only_the_transactions_it_settles() {
+    let txs: Vec<_> = (0..2).map(pending_tx).collect();
+    let spent = txs.iter().map(|tx| tx.ys[0]).collect::<Vec<_>>();
+    let first = txs[0].id;
+    let mut ctx = wallet_ctx();
+    ctx.journal.expect_load().returning(|| Ok(HashMap::new()));
+    ctx.tx_repo
+        .expect_list_txs()
+        .returning(move || Ok(txs.clone()));
+    ctx.client.expect_post_check_state().returning(move |_| {
+        Ok(spent
+            .iter()
+            .map(|y| cashu::ProofState {
+                y: *y,
+                state: cashu::State::Spent,
+                witness: None,
+            })
+            .collect())
+    });
+    ctx.tx_repo
+        .expect_update_status()
+        .returning(move |id, _| Ok((id == first).then_some(TransactionStatus::Settled)));
+    let wlt = wallet(ctx).await;
+    assert_eq!(wlt.read().await.refresh_txs().await.unwrap(), 1);
+}

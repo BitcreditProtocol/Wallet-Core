@@ -536,11 +536,13 @@ impl TransactionDB {
             }
         }
         if let Some((tstamp, id)) = after {
-            let key = Bound::Excluded(Self::transaction_index_key(tstamp, &id));
+            let key = Self::transaction_index_key(tstamp, &id);
             if descending {
-                upper = key;
-            } else {
-                lower = key;
+                if !matches!(&upper, Bound::Included(to) if *to < key) {
+                    upper = Bound::Excluded(key);
+                }
+            } else if !matches!(&lower, Bound::Included(from) if *from > key) {
+                lower = Bound::Excluded(key);
             }
         }
         let bounds = (
