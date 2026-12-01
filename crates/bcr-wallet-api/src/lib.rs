@@ -1122,7 +1122,18 @@ impl AppState {
 
     // Reclaims the Nostr events every wallet missed and runs the regular jobs once
     pub async fn sync_once(&self) -> Result<SyncReport> {
-        Ok(SyncReport::default())
+        tracing::debug!("sync_once()");
+        let mut report = SyncReport::default();
+        for wallet_id in self.get_purse().ids().await {
+            let wallet = self.held_wallet(&wallet_id).await?;
+            for item in wallet.read().await.sync_once().await {
+                report.push(item);
+            }
+        }
+        if !self.execute_regular_jobs().await {
+            tracing::info!("Sync ran the regular jobs with some errors");
+        }
+        Ok(report)
     }
 
     // Retries the reclaim of the wallet's Nostr events whose earlier reclaim failed

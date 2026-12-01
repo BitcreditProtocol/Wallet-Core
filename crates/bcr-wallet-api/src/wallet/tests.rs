@@ -7449,9 +7449,11 @@ fn expect_failing_jobs(ctx: &mut MockWalletCtx) {
             "jobs down".to_owned(),
         ))
     });
-    ctx.tx_repo
-        .expect_list_txs()
-        .returning(|| Err(bcr_wallet_persistence::error::Error::BorshSerialization("jobs down".to_owned())));
+    ctx.tx_repo.expect_list_txs().returning(|| {
+        Err(bcr_wallet_persistence::error::Error::BorshSerialization(
+            "jobs down".to_owned(),
+        ))
+    });
     ctx.debit
         .expect_check_pending_mints()
         .returning(move |_| Err(down()));
@@ -7527,18 +7529,32 @@ async fn wrap_scenario() -> WrapScenario {
 #[tokio::test]
 async fn push_and_sync_same_wrap_once() {
     let mut pushed_first = wrap_scenario().await;
-    pushed_first.app.handle_push(pushed_first.push.clone()).await.unwrap();
+    pushed_first
+        .app
+        .handle_push(pushed_first.push.clone())
+        .await
+        .unwrap();
     let report = pushed_first.app.sync_once().await.unwrap();
     assert_eq!(report, crate::SyncReport::default());
-    assert_eq!(pushed_first.stored.try_recv().unwrap(), pushed_first.request);
+    assert_eq!(
+        pushed_first.stored.try_recv().unwrap(),
+        pushed_first.request
+    );
     assert!(pushed_first.stored.try_recv().is_err());
 
     let mut synced_first = wrap_scenario().await;
     let report = synced_first.app.sync_once().await.unwrap();
     assert_eq!(report.payment_requests, vec![synced_first.request]);
     assert!(report.transactions.is_empty());
-    synced_first.app.handle_push(synced_first.push.clone()).await.unwrap();
-    assert_eq!(synced_first.stored.try_recv().unwrap(), synced_first.request);
+    synced_first
+        .app
+        .handle_push(synced_first.push.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        synced_first.stored.try_recv().unwrap(),
+        synced_first.request
+    );
     assert!(synced_first.stored.try_recv().is_err());
 }
 
