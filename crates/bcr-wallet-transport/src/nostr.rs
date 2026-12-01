@@ -664,7 +664,7 @@ async fn handle_nip17_direct_message(
     Ok(())
 }
 
-async fn decode_nip17_direct_message(
+pub(crate) async fn decode_nip17_direct_message(
     event: &Event,
     signer: &Keys,
 ) -> Result<Option<NostrWalletEvent>> {
