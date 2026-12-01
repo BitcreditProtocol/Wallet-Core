@@ -100,7 +100,9 @@ for iOS (device and simulator, iOS 15+), macOS (13+) and Android (API 24+) to a
 workspace crate's directory (path and content, except `target/` and hidden
 entries other than `.cargo/`), the workspace `Cargo.toml`, `Cargo.lock` and
 `.cargo/config.toml`, `rust-toolchain.toml` and `precompiled_binaries.yaml`.
-Any change there, such as a new migration file, gets new binaries. Android
+Contents are hashed byte for byte, except that a CRLF in UTF-8 text counts
+as LF, so a Windows checkout gets the same hash. Any change there, such as a
+new migration file or a removed final newline, gets new binaries. Android
 binaries are linked with NDK 28.2.13676358, Flutter 3.50's default. The hook verifies each download against the
 Ed25519 `public_key` in `precompiled_binaries.yaml`. If no signed binary
 exists for the target, or an Android app's `minSdk` is below 24 (Flutter
@@ -151,23 +153,24 @@ does not look. Tests that call into Rust must either set
 `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR` to that directory or pass
 `externalLibrary: ExternalLibrary.open(<path>)` to `RustLib.init`.
 
-`dart run <script>` in an app, for example `dart run bin/tool.dart`, first runs
-the build hook for the host platform. No Linux or Windows binaries are
-published, so on those hosts it needs rustup and compiles the Rust library,
-which takes minutes the first time. `dart run <package>:<executable>`, such as
-`dart run build_runner`, runs no hook.
+`dart run` first runs the build hooks of the program's dependency graph for
+the host platform. A script in the app, such as `dart run bin/tool.dart`,
+depends on `wallet_ffi` through the app, so it runs this hook; a package
+executable runs it only if that executable's package depends on `wallet_ffi`
+(`dart run build_runner` does not). No Linux or Windows binaries are
+published, so on those hosts the hook needs rustup and compiles the Rust
+library, which takes minutes the first time.
 
 Then, in `main.dart`:
 
 ```dart
 import 'package:wallet_ffi/wallet_ffi.dart';
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  final conf = WalletFfiConfig(dbFolderPath: '..db directory..');
+/// Call once at startup, after `WidgetsFlutterBinding.ensureInitialized()`,
+/// with a `WalletFfiConfig` built from the app's settings (database folder,
+/// log level, job intervals, mnemonics, Esplora URLs, ...).
+Future<void> startWallet(WalletFfiConfig conf) async {
   await RustLib.init();
-
   await initWalletFfi(conf: conf);
-  runApp(const MyApp());
 }
 ```

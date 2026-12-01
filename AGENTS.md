@@ -26,8 +26,9 @@ Full gate before every PR; the suite is fast:
     just test    # cargo test across the workspace
 
 CI (`.github/workflows/rust.yml`, `test.yml`) fails only on check, build and tests; fmt,
-clippy and deny are advisory there, so `just check` is the real lint gate. No workflow runs
-Dart: stale generated bindings surface only in a consuming app.
+clippy and deny are advisory there, so `just check` is the real lint gate. Ordinary PR
+checks run no Dart (only the tag release workflow does): stale generated bindings surface
+only in a consuming app.
 
 Non-negotiables:
 - NEVER hand-edit `crates/bcr-wallet-ffi/src/frb_generated.rs` or `lib/src/rust/**`;
@@ -88,8 +89,8 @@ Non-negotiables:
 Traps that cost real time. Append when you hit one; prune when the edge is gone.
 
 1. **The crate hash covers every file in every member crate, used by cargo or not** (#318, #389):
-   `CrateHash` in `hook/src/precompiled_binaries.dart` hashes each file's path and content
-   below each workspace member (skipping `target/` and hidden entries other than `.cargo/`),
+   `CrateHash` in `hook/src/precompiled_binaries.dart` hashes each file's path and exact
+   bytes (CRLF counted as LF in UTF-8 text) below each workspace member (skipping `target/` and hidden entries other than `.cargo/`),
    so files `src/` never names, such as migrations read by a macro, cannot reuse a stale
    binary. The cost: a stray file, like a nested `Cargo.lock` (cargo ignores it; it also
    misleads Dependabot) or a local `.db` in a dev checkout, misses the published binaries
