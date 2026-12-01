@@ -49,6 +49,17 @@ pub trait TransportApi: SendSync {
 #[async_trait]
 pub trait ConsumerApi: SendSync {
     async fn start(&self) -> Result<tokio::task::JoinSet<()>>;
+    /// Fetches the gift wraps the relays hold since the stored offset and processes each once.
+    async fn sync_once(&self) -> Result<SyncReport>;
+}
+
+/// Outcome of one catch-up pass over the relays.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    /// Gift wraps handled for the first time.
+    pub processed: usize,
+    /// Of those, gift wraps that could not be decoded; they are recorded and not retried.
+    pub failed: usize,
 }
 
 #[async_trait]

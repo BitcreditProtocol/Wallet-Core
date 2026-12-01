@@ -1,5 +1,6 @@
 use crate::{
-    ClientApi, ConsumerApi, NostrEventChannel, NostrWalletEvent, SortOrder, TransportApi,
+    ClientApi, ConsumerApi, NostrEventChannel, NostrWalletEvent, SortOrder, SyncReport,
+    TransportApi,
     error::{Error, Result},
     push::{DeviceMethod, DeviceRequest, push_url, relay_host_url, sign_device_request},
 };
@@ -590,6 +591,80 @@ impl ConsumerApi for Consumer {
 
         Ok(tasks)
     }
+
+    async fn sync_once(&self) -> Result<SyncReport> {
+        let client = &self.client;
+        client
+            .client
+            .connect()
+            .and_wait(client.push_timeout())
+            .await;
+        client.connected.store(true, Ordering::SeqCst);
+        if !client
+            .client
+            .relays()
+            .await
+            .values()
+            .any(|relay| relay.status() == RelayStatus::Connected)
+        {
+            return Err(Error::Network("no relay reachable".to_string()));
+        }
+
+        let since = catch_up_since(get_offset(&self.nostr_store).await);
+        let filter = Filter::new()
+            .kind(Kind::GiftWrap)
+            .pubkey(client.signer.public_key())
+            .since(since);
+        let events = client
+            .fetch_events_within(filter, Some(SortOrder::Asc), None, client.push_timeout())
+            .await?;
+        Ok(process_catch_up(
+            events,
+            &client.signer,
+            &self.nostr_store,
+            &self.event_channel,
+        )
+        .await)
+    }
+}
+
+/// NIP-59 randomises a gift wrap's `created_at` up to two days into the past, so catching up
+/// from the stored offset must reach back that far to see every wrap the offset has not covered.
+const GIFT_WRAP_TIMESTAMP_TWEAK_SECS: u64 = 2 * 24 * 60 * 60;
+
+fn catch_up_since(offset: Timestamp) -> Timestamp {
+    Timestamp::from_secs(
+        offset
+            .as_secs()
+            .saturating_sub(GIFT_WRAP_TIMESTAMP_TWEAK_SECS),
+    )
+}
+
+async fn process_catch_up(
+    events: Vec<Event>,
+    signer: &Keys,
+    offset_store: &Arc<dyn NostrRepository>,
+    event_channel: &NostrEventChannel,
+) -> SyncReport {
+    let mut report = SyncReport::default();
+    let signer = Arc::new(signer.clone());
+    for event in events {
+        if !should_process(Box::new(event.clone()), offset_store, Timestamp::zero()).await {
+            continue;
+        }
+        let id = event.id;
+        let Ok((success, time)) =
+            process_event(Box::new(event), signer.clone(), event_channel.clone()).await
+        else {
+            continue;
+        };
+        add_offset(offset_store, id, time, success).await;
+        report.processed += 1;
+        if !success {
+            report.failed += 1;
+        }
+    }
+    report
 }
 
 async fn add_offset(
@@ -948,5 +1023,131 @@ mod tests {
         assert!(is_private_payload(&cdk18));
         assert!(is_private_payload(&envelope));
         assert!(!is_private_payload("not a payload"));
+    }
+
+    fn memory_offset_store() -> (Arc<dyn NostrRepository>, Arc<std::sync::Mutex<Vec<String>>>) {
+        let recorded = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let mut store = MockNostrRepository::new();
+        let seen = recorded.clone();
+        store
+            .expect_is_processed()
+            .returning(move |id| Ok(seen.lock().unwrap().iter().any(|r| r == id)));
+        let written = recorded.clone();
+        store.expect_add_event().returning(move |entry| {
+            written.lock().unwrap().push(entry.event_id);
+            Ok(())
+        });
+        (Arc::new(store), recorded)
+    }
+
+    fn payment_request_wrap(receiver: &Keys) -> Event {
+        let payload = ContactPaymentRequestPayload::new(
+            NodeId::from_str(
+                "bitcrt03205b8dec12bc9e879f5b517aa32192a2550e88adcee3e54ec2c7294802568fef",
+            )
+            .unwrap(),
+            bcr_common::cashu::Amount::from(21000),
+            CurrencyUnit::Sat,
+            None,
+            None,
+            MintUrl::from_str("https://mint.example.com").unwrap(),
+        );
+        let envelope: EventEnvelope =
+            bcr_wallet_core::event::Event::new_contact_payment_request(payload)
+                .try_into()
+                .unwrap();
+        PrivateDirectMessageBuilder::new(
+            receiver.public_key(),
+            base58::encode(&borsh::to_vec(&envelope).unwrap()),
+        )
+        .finalize(&Keys::generate())
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn sync_partial_timeout_rerun_once() {
+        let receiver = Keys::generate();
+        let (store, recorded) = memory_offset_store();
+        let channel = NostrEventChannel::new();
+        let mut published = channel.subscribe();
+        let wraps: Vec<Event> = (0..3).map(|_| payment_request_wrap(&receiver)).collect();
+
+        let partial = process_catch_up(wraps[..2].to_vec(), &receiver, &store, &channel).await;
+        let rerun = process_catch_up(wraps.clone(), &receiver, &store, &channel).await;
+
+        assert_eq!(
+            partial,
+            SyncReport {
+                processed: 2,
+                failed: 0
+            }
+        );
+        assert_eq!(
+            rerun,
+            SyncReport {
+                processed: 1,
+                failed: 0
+            }
+        );
+        let mut ids = vec![];
+        while let Ok(event) = published.try_recv() {
+            ids.push(event.event_id());
+        }
+        let mut expected: Vec<_> = wraps.iter().map(|w| w.id).collect();
+        ids.sort();
+        expected.sort();
+        assert_eq!(ids, expected);
+        assert_eq!(recorded.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn sync_decode_failure_recorded_once() {
+        let receiver = Keys::generate();
+        let (store, recorded) = memory_offset_store();
+        let channel = NostrEventChannel::new();
+        let undecodable = payment_request_wrap(&Keys::generate());
+
+        let first = process_catch_up(vec![undecodable.clone()], &receiver, &store, &channel).await;
+        let second = process_catch_up(vec![undecodable.clone()], &receiver, &store, &channel).await;
+
+        assert_eq!(
+            first,
+            SyncReport {
+                processed: 1,
+                failed: 1
+            }
+        );
+        assert_eq!(second, SyncReport::default());
+        assert_eq!(*recorded.lock().unwrap(), vec![undecodable.id.to_hex()]);
+    }
+
+    #[tokio::test]
+    async fn sync_no_relay_reachable() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let closed = RelayUrl::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        drop(listener);
+        let keys = Keypair::new(
+            &bitcoin::secp256k1::Secp256k1::new(),
+            &mut bitcoin::secp256k1::rand::thread_rng(),
+        );
+        let client = Arc::new(Client::new(&keys, vec![closed]).await.unwrap());
+        let consumer = Consumer::new(
+            client,
+            Arc::new(MockNostrRepository::new()),
+            NostrEventChannel::new(),
+        );
+
+        let err = consumer.sync_once().await.unwrap_err();
+
+        assert!(matches!(err, Error::Network(m) if m == "no relay reachable"));
+    }
+
+    #[test]
+    fn catch_up_reaches_back_past_the_gift_wrap_timestamp_tweak() {
+        assert_eq!(catch_up_since(Timestamp::zero()), Timestamp::zero());
+        assert_eq!(
+            catch_up_since(Timestamp::from_secs(1_000_000)).as_secs(),
+            1_000_000 - GIFT_WRAP_TIMESTAMP_TWEAK_SECS
+        );
     }
 }
