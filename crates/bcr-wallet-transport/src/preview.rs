@@ -1,5 +1,8 @@
 use crate::{NostrWalletEvent, error::Result, nostr::decode_nip17_direct_message};
-use ::nostr::{event::Event, key::Keys};
+use ::nostr::{
+    event::{Event, Kind},
+    key::Keys,
+};
 use bcr_wallet_core::event::PaymentRequestActionKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,8 +20,18 @@ pub struct PushPreview {
     pub action: Option<String>,
 }
 
+/// Largest gift wrap content, in bytes, a preview decrypts. The payload is base58 decoded,
+/// which is quadratic in its length, so the cap keeps the preview well inside a notification
+/// extension's time and memory budget. A larger wrap yields no preview; the main app still
+/// processes it when it syncs.
+pub const MAX_GIFT_WRAP_CONTENT_BYTES: usize = 48 * 1024;
+
 /// Decrypts a push gift wrap into a notification preview without touching any storage.
+/// Returns `None` for events that are not a gift wrap, are oversized or are not a wallet event.
 pub async fn decrypt_push_preview(keys: &Keys, event: &Event) -> Result<Option<PushPreview>> {
+    if event.kind != Kind::GiftWrap || event.content.len() > MAX_GIFT_WRAP_CONTENT_BYTES {
+        return Ok(None);
+    }
     Ok(decode_nip17_direct_message(event, keys)
         .await?
         .map(PushPreview::from))
@@ -81,10 +94,7 @@ mod tests {
     };
     use std::str::FromStr;
 
-    #[tokio::test]
-    async fn preview_happy_path() {
-        let sender = Keys::generate();
-        let receiver = Keys::generate();
+    fn payment_request_envelope(memo: Option<String>) -> EventEnvelope {
         let payload = ContactPaymentRequestPayload::new(
             NodeId::from_str(
                 "bitcrt03205b8dec12bc9e879f5b517aa32192a2550e88adcee3e54ec2c7294802568fef",
@@ -92,19 +102,32 @@ mod tests {
             .unwrap(),
             Amount::from(21000),
             CurrencyUnit::Sat,
-            Some("coffee".to_string()),
+            memo,
             None,
             MintUrl::from_str("https://mint.example.com").unwrap(),
         );
-        let envelope: EventEnvelope = WalletEvent::new_contact_payment_request(payload)
+        WalletEvent::new_contact_payment_request(payload)
             .try_into()
-            .unwrap();
-        let gift_wrap = PrivateDirectMessageBuilder::new(
-            receiver.public_key(),
-            base58::encode(&borsh::to_vec(&envelope).unwrap()),
-        )
-        .finalize(&sender)
-        .unwrap();
+            .unwrap()
+    }
+
+    fn wrap(receiver: &Keys, content: String) -> Event {
+        PrivateDirectMessageBuilder::new(receiver.public_key(), content)
+            .finalize(&Keys::generate())
+            .unwrap()
+    }
+
+    fn encode(envelope: &EventEnvelope) -> String {
+        base58::encode(&borsh::to_vec(envelope).unwrap())
+    }
+
+    #[tokio::test]
+    async fn preview_happy_path() {
+        let receiver = Keys::generate();
+        let gift_wrap = wrap(
+            &receiver,
+            encode(&payment_request_envelope(Some("coffee".to_string()))),
+        );
 
         let preview = decrypt_push_preview(&receiver, &gift_wrap)
             .await
@@ -114,6 +137,65 @@ mod tests {
         assert_eq!(preview.kind, PushPreviewKind::PaymentRequest);
         assert_eq!(preview.amount, Some(21000));
         assert_eq!(preview.memo.as_deref(), Some("coffee"));
+    }
+
+    #[tokio::test]
+    async fn preview_not_kind_1059() {
+        let keys = Keys::generate();
+        let event = ::nostr::event::EventBuilder::new(Kind::TextNote, "hello")
+            .finalize(&keys)
+            .unwrap();
+        assert!(decrypt_push_preview(&keys, &event).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn preview_unknown_event_type() {
+        let receiver = Keys::generate();
+        let mut raw = vec![99u8];
+        raw.extend(borsh::to_vec(&"1".to_string()).unwrap());
+        raw.extend(borsh::to_vec(&Vec::<u8>::new()).unwrap());
+        let gift_wrap = wrap(&receiver, base58::encode(&raw));
+        assert!(
+            decrypt_push_preview(&receiver, &gift_wrap)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn preview_oversized_content() {
+        let receiver = Keys::generate();
+        let mut gift_wrap = wrap(&receiver, encode(&payment_request_envelope(None)));
+        gift_wrap.content = "A".repeat(MAX_GIFT_WRAP_CONTENT_BYTES + 1);
+        assert!(
+            decrypt_push_preview(&receiver, &gift_wrap)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn preview_largest_allowed_within_bound() {
+        let receiver = Keys::generate();
+        let memo_len = 13_500;
+        let gift_wrap = wrap(
+            &receiver,
+            encode(&payment_request_envelope(Some("m".repeat(memo_len)))),
+        );
+        assert!(gift_wrap.content.len() <= MAX_GIFT_WRAP_CONTENT_BYTES);
+
+        let started = std::time::Instant::now();
+        let preview = decrypt_push_preview(&receiver, &gift_wrap)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let elapsed = started.elapsed();
+        assert!(elapsed < std::time::Duration::from_secs(30));
+        assert_eq!(preview.amount, Some(21000));
+        assert_eq!(preview.memo.map(|m| m.len()), Some(memo_len));
     }
 
     #[test]
