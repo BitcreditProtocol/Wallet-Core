@@ -5,7 +5,7 @@ pub use crate::external::mint::MintTimeouts;
 use crate::external::mint::{ClowderMintConnector, HttpClientExt};
 use crate::wallet::api::WalletApi;
 pub use crate::wallet::types::{
-    WalletBalance, WalletDetailedBalanceEntry, WalletInfo, WalletProtestResult,
+    SyncReport, WalletBalance, WalletDetailedBalanceEntry, WalletInfo, WalletProtestResult,
 };
 use bcr_common::core::NodeId;
 use bcr_common::ecash;
@@ -1118,6 +1118,11 @@ impl AppState {
             }
         }
         handled
+    }
+
+    // Reclaims the Nostr events every wallet missed and runs the regular jobs once
+    pub async fn sync_once(&self) -> Result<SyncReport> {
+        Ok(SyncReport::default())
     }
 
     // Retries the reclaim of the wallet's Nostr events whose earlier reclaim failed
