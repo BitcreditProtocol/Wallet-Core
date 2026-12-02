@@ -7605,7 +7605,10 @@ async fn sync_no_wallets() {
 #[tokio::test]
 async fn shutdown_stops_the_listener_and_the_nostr_client() {
     let mut ctx = wallet_ctx();
-    ctx.nostr_transport.expect_shutdown().times(1).return_const(());
+    ctx.nostr_transport
+        .expect_shutdown()
+        .times(1)
+        .return_const(());
     let wlt = wallet(ctx).await;
     let wlt = wlt.read().await;
     wlt.listen_nostr(wlt.nostr_event_channel.subscribe());
