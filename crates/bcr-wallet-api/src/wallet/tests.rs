@@ -7601,3 +7601,17 @@ async fn sync_no_wallets() {
 
     assert_eq!(app.sync_once().await.unwrap(), crate::SyncReport::default());
 }
+
+#[tokio::test]
+async fn shutdown_stops_the_listener_and_the_nostr_client() {
+    let mut ctx = wallet_ctx();
+    ctx.nostr_transport.expect_shutdown().times(1).return_const(());
+    let wlt = wallet(ctx).await;
+    let wlt = wlt.read().await;
+    wlt.listen_nostr(wlt.nostr_event_channel.subscribe());
+
+    wlt.shutdown().await;
+
+    assert!(wlt.nostr_shutdown.is_cancelled());
+    assert!(wlt.nostr_listener.lock().unwrap().is_none());
+}

@@ -546,6 +546,16 @@ impl Wallet {
         Ok(())
     }
 
+    /// Stops the Nostr consumer, its listener and the Nostr client so nothing keeps the wallet's storage open.
+    pub async fn shutdown(&self) {
+        self.nostr_shutdown.cancel();
+        let listener = self.nostr_listener.lock().unwrap().take();
+        if let Some(listener) = listener {
+            listener.stop().await;
+        }
+        self.nostr_transport.shutdown().await;
+    }
+
     /// Reclaims the Nostr events that are due for a retry or that came in since the stored
     /// offset, and returns what they created. A step that fails keeps what the earlier ones found.
     pub async fn sync_once(&self) -> Vec<SyncedItem> {

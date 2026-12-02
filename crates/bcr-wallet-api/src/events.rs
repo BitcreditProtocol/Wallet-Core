@@ -188,4 +188,27 @@ mod tests {
         assert!(purse.delete_wallet("wlt-1").await.is_err());
         assert_eq!(drain(&mut rx), vec![wallets_changed("wlt-1")]);
     }
+
+    #[tokio::test]
+    async fn sync_once_releases_redb_and_reopens() {
+        let dir = std::env::temp_dir().join(format!("wallet-core-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = || crate::config::AppStateConfig {
+            db_path: dir.join("wallet.redb"),
+            mnemonics: Default::default(),
+            swap_expiry: time::Duration::seconds(60),
+            esplora_base_urls: vec![],
+            dev_mode: Default::default(),
+            mint_timeouts: Default::default(),
+        };
+
+        let app = crate::AppState::initialize(cfg()).await.unwrap();
+        assert!(crate::AppState::initialize(cfg()).await.is_err());
+        assert_eq!(app.sync_once().await.unwrap(), crate::SyncReport::default());
+        app.shutdown().await;
+
+        let reopened = crate::AppState::initialize(cfg()).await.unwrap();
+        reopened.shutdown().await;
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

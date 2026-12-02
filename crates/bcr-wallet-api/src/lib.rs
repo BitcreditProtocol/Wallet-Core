@@ -1136,6 +1136,16 @@ impl AppState {
         Ok(report)
     }
 
+    // Stops every wallet's Nostr tasks and drops the state, releasing the database file
+    pub async fn shutdown(self) {
+        tracing::debug!("shutdown()");
+        for wallet_id in self.get_purse().ids().await {
+            if let Some(wallet) = self.get_purse().get_wallet(&wallet_id).await {
+                wallet.read().await.shutdown().await;
+            }
+        }
+    }
+
     // Retries the reclaim of the wallet's Nostr events whose earlier reclaim failed
     pub async fn wallet_retry_push_reclaims(&self, wallet_id: String) -> Result<usize> {
         tracing::debug!("wallet_retry_push_reclaims({wallet_id})");

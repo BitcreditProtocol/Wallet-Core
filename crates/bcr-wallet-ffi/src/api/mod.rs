@@ -90,14 +90,9 @@ pub struct WalletFfiConfig {
     pub dev_mode: bool,
 }
 
-#[frb]
-pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
-    info!("Initializing Rust Wallet FFI");
-    let parsed_path = PathBuf::from_str(&conf.db_folder_path.clone())
-        .expect("Not a valid file path for the database");
-    let log_level = conf.log_level.clone();
-    let job_interval_secs = conf.job_interval_secs;
-    let job_initial_delay_secs = conf.job_initial_delay_secs;
+fn parse_app_state_config(conf: WalletFfiConfig) -> AppStateConfig {
+    let parsed_path =
+        PathBuf::from_str(&conf.db_folder_path).expect("Not a valid file path for the database");
     let parsed_mnemonics: HashMap<String, bip39::Mnemonic> = conf
         .mnemonics
         .iter()
@@ -114,7 +109,23 @@ pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
         .into_iter()
         .map(|u| url::Url::from_str(&u).expect("esplora base URLs have to be valid URLs"))
         .collect();
-    let swap_expiry = time::Duration::minutes(conf.swap_expiry_minutes as i64);
+    AppStateConfig {
+        db_path: parsed_path,
+        mnemonics: parsed_mnemonics,
+        swap_expiry: time::Duration::minutes(conf.swap_expiry_minutes as i64),
+        esplora_base_urls: parsed_esplora_base_urls,
+        dev_mode: conf.dev_mode.into(),
+        mint_timeouts: Default::default(),
+    }
+}
+
+#[frb]
+pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
+    info!("Initializing Rust Wallet FFI");
+    let log_level = conf.log_level.clone();
+    let job_interval_secs = conf.job_interval_secs;
+    let job_initial_delay_secs = conf.job_initial_delay_secs;
+    let app_state_cfg = parse_app_state_config(conf);
 
     let mut rt = WALLET_RUNTIME.lock().await;
 
@@ -132,15 +143,6 @@ pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
         init_panic_hook();
         rt.panic_hook_initialized = true;
     }
-
-    let app_state_cfg = AppStateConfig {
-        db_path: parsed_path,
-        mnemonics: parsed_mnemonics,
-        swap_expiry,
-        esplora_base_urls: parsed_esplora_base_urls,
-        dev_mode: conf.dev_mode.into(),
-        mint_timeouts: Default::default(),
-    };
 
     let app_state = AppState::initialize(app_state_cfg)
         .await
@@ -331,6 +333,70 @@ pub async fn handle_push(req: HandlePushRequest) -> Result<(), WalletError> {
     let app_state = get_app_state().await;
     app_state.handle_push(payload).await?;
     Ok(())
+}
+
+/// Opens the database on its own, catches up on missed Nostr events, runs the regular jobs once
+/// and closes the database again, so a background process can sync while the main app is not
+/// running. It fails when another process holds the database. It must not run beside an
+/// initialized wallet runtime of the same process.
+#[frb]
+pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncResponse, WalletError> {
+    let cfg = parse_app_state_config(req.config);
+    let app_state = AppState::initialize(cfg).await?;
+    let synced =
+        tokio::time::timeout(Duration::from_secs(req.timeout_secs), app_state.sync_once()).await;
+    app_state.shutdown().await;
+    let report = synced.map_err(|_| WalletError::network("sync timed out".to_string()))??;
+    Ok(WalletSyncResponse {
+        transactions: report
+            .transactions
+            .into_iter()
+            .map(|(id, ptype)| SyncedTransaction {
+                id: id.to_string(),
+                ptype: PaymentType::from(ptype),
+            })
+            .collect(),
+        payment_requests: report
+            .payment_requests
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect(),
+    })
+}
+
+/// Decrypts a pushed gift wrap into a notification preview without opening any storage.
+/// Returns `None` for an event that is not a wallet gift wrap or is too large to preview.
+#[frb]
+pub async fn decrypt_push_preview(
+    req: PushPreviewRequest,
+) -> Result<Option<PushPreviewResponse>, WalletError> {
+    let invalid = |field: &str, e: String| {
+        WalletError::bad_request(
+            format!("invalid push preview {field}: {e}"),
+            WalletErrorCode::InvalidEventId,
+        )
+    };
+    let keys = nostr::key::Keys::parse(&req.nostr_secret_key)
+        .map_err(|e| invalid("secret key", e.to_string()))?;
+    let event = nostr::event::Event::from_json(&req.gift_wrap_json)
+        .map_err(|e| invalid("gift wrap", e.to_string()))?;
+    let preview = bcr_wallet_transport::preview::decrypt_push_preview(&keys, &event)
+        .await
+        .map_err(|e| WalletError::internal(e.to_string()))?;
+    Ok(preview.map(|p| PushPreviewResponse {
+        kind: match p.kind {
+            bcr_wallet_transport::preview::PushPreviewKind::Payment => PushPreviewKind::Payment,
+            bcr_wallet_transport::preview::PushPreviewKind::PaymentRequest => {
+                PushPreviewKind::PaymentRequest
+            }
+            bcr_wallet_transport::preview::PushPreviewKind::PaymentRequestAction => {
+                PushPreviewKind::PaymentRequestAction
+            }
+        },
+        amount: p.amount,
+        memo: p.memo,
+        action: p.action,
+    }))
 }
 
 #[frb]
@@ -1333,6 +1399,45 @@ impl From<bcr_wallet_api::WalletEvent> for WalletEventResponse {
 #[derive(Debug, Clone)]
 pub struct WalletRequest {
     pub wallet_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletSyncRequest {
+    pub config: WalletFfiConfig,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncedTransaction {
+    pub id: String,
+    pub ptype: PaymentType,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletSyncResponse {
+    pub transactions: Vec<SyncedTransaction>,
+    pub payment_requests: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushPreviewRequest {
+    pub nostr_secret_key: String,
+    pub gift_wrap_json: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushPreviewKind {
+    Payment,
+    PaymentRequest,
+    PaymentRequestAction,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushPreviewResponse {
+    pub kind: PushPreviewKind,
+    pub amount: Option<u64>,
+    pub memo: Option<String>,
+    pub action: Option<String>,
 }
 
 #[derive(Debug, Clone)]
