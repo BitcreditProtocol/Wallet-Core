@@ -666,10 +666,13 @@ impl Wallet {
                 (None, self.nostr_repo.release_push_claim(id, owner).await)
             }
         };
-        if let Err(e) = settled {
-            tracing::error!("Could not settle push claim {id}: {e}");
+        match settled {
+            Ok(()) => item,
+            Err(e) => {
+                tracing::error!("Could not settle push claim {id}: {e}");
+                None
+            }
         }
-        item
     }
 
     async fn settle_outgoing_payment_request(

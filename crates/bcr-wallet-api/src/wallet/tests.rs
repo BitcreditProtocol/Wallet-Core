@@ -7492,13 +7492,23 @@ struct WrapScenario {
 }
 
 async fn wrap_scenario() -> WrapScenario {
+    wrap_scenario_with(true, true).await
+}
+
+async fn wrap_scenario_with(retries_ok: bool, settle_ok: bool) -> WrapScenario {
     let mut ctx = wallet_ctx();
     let request = Uuid::new_v4();
     let pushed = gift_wrap();
     let time = pushed.created_at;
-    ctx.nostr_repo
-        .expect_due_push_retries()
-        .returning(|| Ok(vec![]));
+    ctx.nostr_repo.expect_due_push_retries().returning(move || {
+        if retries_ok {
+            Ok(vec![])
+        } else {
+            Err(bcr_wallet_persistence::error::Error::BorshSerialization(
+                "retries down".to_owned(),
+            ))
+        }
+    });
     expect_push_fetches(&mut ctx, vec![pushed.clone()], vec![pushed.clone()]);
     expect_claims_once_per_event(&mut ctx);
     expect_decoded_requests(&mut ctx, vec![(pushed.id, request)]);
@@ -7506,7 +7516,15 @@ async fn wrap_scenario() -> WrapScenario {
         .expect_complete_push_claim()
         .withf(move |_, at| *at == Some(time))
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(move |_, _| {
+            if settle_ok {
+                Ok(())
+            } else {
+                Err(bcr_wallet_persistence::error::Error::BorshSerialization(
+                    "settle down".to_owned(),
+                ))
+            }
+        });
     expect_failing_jobs(&mut ctx);
     let stored = record_stored_payment_requests(&mut ctx);
     let wlt = wallet(ctx).await;
@@ -7560,12 +7578,21 @@ async fn push_and_sync_same_wrap_once() {
 
 #[tokio::test]
 async fn sync_reclaim_failure_still_reports() {
-    let mut scenario = wrap_scenario().await;
+    let mut scenario = wrap_scenario_with(false, true).await;
 
     let report = scenario.app.sync_once().await.unwrap();
 
     assert_eq!(report.payment_requests, vec![scenario.request]);
     assert_eq!(scenario.stored.try_recv().unwrap(), scenario.request);
+}
+
+#[tokio::test]
+async fn sync_unsettled_claim_is_not_reported() {
+    let scenario = wrap_scenario_with(true, false).await;
+
+    let report = scenario.app.sync_once().await.unwrap();
+
+    assert_eq!(report, crate::SyncReport::default());
 }
 
 #[tokio::test]
