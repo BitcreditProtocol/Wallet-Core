@@ -98,6 +98,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CreateWalletRequest dco_decode_box_autoadd_create_wallet_request(dynamic raw);
 
   @protected
+  DecryptPushPreviewRequest dco_decode_box_autoadd_decrypt_push_preview_request(
+    dynamic raw,
+  );
+
+  @protected
   DeleteContactRequest dco_decode_box_autoadd_delete_contact_request(
     dynamic raw,
   );
@@ -292,6 +297,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  WalletSyncRequest dco_decode_box_autoadd_wallet_sync_request(dynamic raw);
+
+  @protected
   WalletTransactionRequest dco_decode_box_autoadd_wallet_transaction_request(
     dynamic raw,
   );
@@ -310,6 +318,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreateWalletRequest dco_decode_create_wallet_request(dynamic raw);
+
+  @protected
+  DecryptPushPreviewRequest dco_decode_decrypt_push_preview_request(
+    dynamic raw,
+  );
 
   @protected
   DeleteContactRequest dco_decode_delete_contact_request(dynamic raw);
@@ -369,6 +382,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FeesByMonth> dco_decode_list_fees_by_month(dynamic raw);
 
   @protected
+  List<Uint8List> dco_decode_list_list_prim_u_8_strict(dynamic raw);
+
+  @protected
   List<PaymentRequest> dco_decode_list_payment_request(dynamic raw);
 
   @protected
@@ -391,6 +407,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
+  List<SyncedTransaction> dco_decode_list_synced_transaction(dynamic raw);
 
   @protected
   List<Transaction> dco_decode_list_transaction(dynamic raw);
@@ -474,6 +493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PushPlatform dco_decode_push_platform(dynamic raw);
 
   @protected
+  PushPreviewResponse dco_decode_push_preview_response(dynamic raw);
+
+  @protected
   (String, bool) dco_decode_record_string_bool(dynamic raw);
 
   @protected
@@ -490,6 +512,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusResponse dco_decode_status_response(dynamic raw);
+
+  @protected
+  SyncedTransaction dco_decode_synced_transaction(dynamic raw);
 
   @protected
   TimeRange dco_decode_time_range(dynamic raw);
@@ -680,6 +705,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WalletNodeIdResponse dco_decode_wallet_node_id_response(dynamic raw);
 
   @protected
+  WalletNostrSecretKeyResponse dco_decode_wallet_nostr_secret_key_response(
+    dynamic raw,
+  );
+
+  @protected
   WalletPayRequest dco_decode_wallet_pay_request(dynamic raw);
 
   @protected
@@ -825,6 +855,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_wallet_subscribe_to_payment_requests_request(dynamic raw);
 
   @protected
+  WalletSyncRequest dco_decode_wallet_sync_request(dynamic raw);
+
+  @protected
+  WalletSyncResponse dco_decode_wallet_sync_response(dynamic raw);
+
+  @protected
   WalletTransactionIdResponse dco_decode_wallet_transaction_id_response(
     dynamic raw,
   );
@@ -910,6 +946,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreateWalletRequest sse_decode_box_autoadd_create_wallet_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DecryptPushPreviewRequest sse_decode_box_autoadd_decrypt_push_preview_request(
     SseDeserializer deserializer,
   );
 
@@ -1162,6 +1203,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  WalletSyncRequest sse_decode_box_autoadd_wallet_sync_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WalletTransactionRequest sse_decode_box_autoadd_wallet_transaction_request(
     SseDeserializer deserializer,
   );
@@ -1186,6 +1232,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreateWalletRequest sse_decode_create_wallet_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DecryptPushPreviewRequest sse_decode_decrypt_push_preview_request(
     SseDeserializer deserializer,
   );
 
@@ -1271,6 +1322,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FeesByMonth> sse_decode_list_fees_by_month(SseDeserializer deserializer);
 
   @protected
+  List<Uint8List> sse_decode_list_list_prim_u_8_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PaymentRequest> sse_decode_list_payment_request(
     SseDeserializer deserializer,
   );
@@ -1297,6 +1353,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SyncedTransaction> sse_decode_list_synced_transaction(
     SseDeserializer deserializer,
   );
 
@@ -1402,6 +1463,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PushPlatform sse_decode_push_platform(SseDeserializer deserializer);
 
   @protected
+  PushPreviewResponse sse_decode_push_preview_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (String, bool) sse_decode_record_string_bool(SseDeserializer deserializer);
 
   @protected
@@ -1426,6 +1492,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusResponse sse_decode_status_response(SseDeserializer deserializer);
+
+  @protected
+  SyncedTransaction sse_decode_synced_transaction(SseDeserializer deserializer);
 
   @protected
   TimeRange sse_decode_time_range(SseDeserializer deserializer);
@@ -1658,6 +1727,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  WalletNostrSecretKeyResponse sse_decode_wallet_nostr_secret_key_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WalletPayRequest sse_decode_wallet_pay_request(SseDeserializer deserializer);
 
   @protected
@@ -1845,6 +1919,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  WalletSyncRequest sse_decode_wallet_sync_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletSyncResponse sse_decode_wallet_sync_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WalletTransactionIdResponse sse_decode_wallet_transaction_id_response(
     SseDeserializer deserializer,
   );
@@ -1971,6 +2055,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_create_wallet_request(
     CreateWalletRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_decrypt_push_preview_request(
+    DecryptPushPreviewRequest self,
     SseSerializer serializer,
   );
 
@@ -2248,6 +2338,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_wallet_sync_request(
+    WalletSyncRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_wallet_transaction_request(
     WalletTransactionRequest self,
     SseSerializer serializer,
@@ -2277,6 +2373,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_create_wallet_request(
     CreateWalletRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_decrypt_push_preview_request(
+    DecryptPushPreviewRequest self,
     SseSerializer serializer,
   );
 
@@ -2377,6 +2479,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_list_prim_u_8_strict(
+    List<Uint8List> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_payment_request(
     List<PaymentRequest> self,
     SseSerializer serializer,
@@ -2415,6 +2523,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_string_string(
     List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_synced_transaction(
+    List<SyncedTransaction> self,
     SseSerializer serializer,
   );
 
@@ -2548,6 +2662,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_push_platform(PushPlatform self, SseSerializer serializer);
 
   @protected
+  void sse_encode_push_preview_response(
+    PushPreviewResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_record_string_bool(
     (String, bool) self,
     SseSerializer serializer,
@@ -2580,6 +2700,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_status_response(
     StatusResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_synced_transaction(
+    SyncedTransaction self,
     SseSerializer serializer,
   );
 
@@ -2869,6 +2995,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_wallet_nostr_secret_key_response(
+    WalletNostrSecretKeyResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_wallet_pay_request(
     WalletPayRequest self,
     SseSerializer serializer,
@@ -3078,6 +3210,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_wallet_subscribe_to_payment_requests_request(
     WalletSubscribeToPaymentRequestsRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_sync_request(
+    WalletSyncRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_sync_response(
+    WalletSyncResponse self,
     SseSerializer serializer,
   );
 

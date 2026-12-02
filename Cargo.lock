@@ -394,6 +394,7 @@ dependencies = [
  "bcr-common",
  "bcr-wallet-core",
  "bcr-wallet-persistence",
+ "bcr-wallet-push",
  "bcr-wallet-transport",
  "bip39 3.0.0",
  "bitcoin",
@@ -448,6 +449,7 @@ version = "0.9.17"
 dependencies = [
  "ammonia",
  "bcr-common",
+ "bcr-wallet-push",
  "bip39 3.0.0",
  "bitcoin",
  "borsh",
@@ -485,6 +487,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bcr-wallet-push"
+version = "0.9.17"
+dependencies = [
+ "bitcoin",
+ "borsh",
+ "futures",
+ "nostr",
+ "serde",
+ "serde_json",
+ "strum 0.28.0",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+]
+
+[[package]]
 name = "bcr-wallet-transport"
 version = "0.9.17"
 dependencies = [
@@ -492,6 +511,7 @@ dependencies = [
  "bcr-common",
  "bcr-wallet-core",
  "bcr-wallet-persistence",
+ "bcr-wallet-push",
  "bitcoin",
  "borsh",
  "futures",
@@ -4831,9 +4851,11 @@ dependencies = [
  "bcr-common",
  "bcr-wallet-api",
  "bcr-wallet-core",
+ "bcr-wallet-push",
  "bcr-wallet-transport",
  "bip39 3.0.0",
  "bitcoin",
+ "borsh",
  "env_logger",
  "flutter_rust_bridge",
  "log",
@@ -4844,6 +4866,7 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

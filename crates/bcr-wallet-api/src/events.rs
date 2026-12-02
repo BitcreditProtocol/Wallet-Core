@@ -204,7 +204,8 @@ mod tests {
 
         let app = crate::AppState::initialize(cfg()).await.unwrap();
         assert!(crate::AppState::initialize(cfg()).await.is_err());
-        assert_eq!(app.sync_once().await.unwrap(), crate::SyncReport::default());
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        assert_eq!(app.sync_once(deadline).await, crate::SyncReport::default());
         app.shutdown().await;
 
         let reopened = crate::AppState::initialize(cfg()).await.unwrap();

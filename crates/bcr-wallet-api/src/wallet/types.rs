@@ -79,6 +79,7 @@ pub enum SyncedItem {
 pub struct SyncReport {
     pub transactions: Vec<(Uuid, bcr_wallet_core::types::PaymentType)>,
     pub payment_requests: Vec<Uuid>,
+    pub timed_out: bool,
 }
 
 impl SyncReport {

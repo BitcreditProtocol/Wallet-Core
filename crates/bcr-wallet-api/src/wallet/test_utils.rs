@@ -1,7 +1,7 @@
 pub mod tests {
     use async_trait::async_trait;
     use bcr_wallet_transport::{
-        ConsumerApi, NostrWalletEvent, SyncReport, TransportApi,
+        ConsumerApi, NostrWalletEvent, TransportApi,
         error::Result,
         push::{DeviceMethod, DeviceRequest},
     };
@@ -44,7 +44,6 @@ pub mod tests {
         #[async_trait]
         impl ConsumerApi for Consumer {
             async fn start(&self) -> Result<tokio::task::JoinSet<()>>;
-            async fn sync_once(&self) -> Result<SyncReport>;
         }
     }
 }

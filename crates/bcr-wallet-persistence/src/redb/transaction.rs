@@ -307,7 +307,7 @@ impl From<TransactionFeesV1> for bcr_wallet_core::types::TransactionFees {
     }
 }
 
-#[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct TransactionLink {
     pub tx_id: Uuid,
     pub reason: TransactionLinkReason,
@@ -674,8 +674,12 @@ impl TransactionDB {
                 reason,
             };
 
-            tx_1.linked_txs.push(link_1_to_2);
-            tx_2.linked_txs.push(link_2_to_1);
+            if !tx_1.linked_txs.contains(&link_1_to_2) {
+                tx_1.linked_txs.push(link_1_to_2);
+            }
+            if !tx_2.linked_txs.contains(&link_2_to_1) {
+                tx_2.linked_txs.push(link_2_to_1);
+            }
 
             let serialized_1 = borsh::to_vec(&StoredTransaction::V2(tx_1))
                 .map_err(|e| Error::BorshSerialization(e.to_string()))?;

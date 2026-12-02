@@ -7,6 +7,7 @@ use once_cell::sync::Lazy;
 use std::{collections::HashMap, panic, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 #[cfg(target_os = "android")]
 use android_logger::FilterBuilder;
@@ -335,18 +336,29 @@ pub async fn handle_push(req: HandlePushRequest) -> Result<(), WalletError> {
     Ok(())
 }
 
-/// Opens the database on its own, catches up on missed Nostr events, runs the regular jobs once
-/// and closes the database again, so a background process can sync while the main app is not
-/// running. It fails when another process holds the database. It must not run beside an
-/// initialized wallet runtime of the same process.
+/// Catches up on missed Nostr events within the timeout. With an initialized wallet runtime it
+/// syncs through it. Without one it opens the database on its own, also runs the regular jobs
+/// once and closes the database again, so a background process can sync while the main app is
+/// not running; that fails when another process holds the database.
 #[frb]
 pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncResponse, WalletError> {
-    let cfg = parse_app_state_config(req.config);
-    let app_state = AppState::initialize(cfg).await?;
-    let synced =
-        tokio::time::timeout(Duration::from_secs(req.timeout_secs), app_state.sync_once()).await;
-    app_state.shutdown().await;
-    let report = synced.map_err(|_| WalletError::network("sync timed out".to_string()))??;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(req.timeout_secs);
+    let running = WALLET_RUNTIME.lock().await.app_state.clone();
+    let report = match running {
+        Some(app_state) => app_state.sync_once(deadline).await,
+        None => {
+            let app_state = AppState::initialize(parse_app_state_config(req.config)).await?;
+            let report = app_state.sync_once(deadline).await;
+            if tokio::time::timeout_at(deadline, app_state.execute_regular_jobs())
+                .await
+                .is_err()
+            {
+                info!("Sync timed out before the regular jobs finished");
+            }
+            app_state.shutdown().await;
+            report
+        }
+    };
     Ok(WalletSyncResponse {
         transactions: report
             .transactions
@@ -361,42 +373,37 @@ pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncRespon
             .into_iter()
             .map(|id| id.to_string())
             .collect(),
+        timed_out: report.timed_out,
     })
 }
 
-/// Decrypts a pushed gift wrap into a notification preview without opening any storage.
-/// Returns `None` for an event that is not a wallet gift wrap or is too large to preview.
 #[frb]
-pub async fn decrypt_push_preview(
-    req: PushPreviewRequest,
-) -> Result<Option<PushPreviewResponse>, WalletError> {
-    let invalid = |field: &str, e: String| {
-        WalletError::bad_request(
-            format!("invalid push preview {field}: {e}"),
-            WalletErrorCode::InvalidEventId,
-        )
+pub fn decrypt_push_preview(req: DecryptPushPreviewRequest) -> PushPreviewResponse {
+    let network = bitcoin::Network::from_str(&req.network);
+    let keys: Vec<_> = Zeroizing::new(req.keys)
+        .iter()
+        .filter_map(|key| bcr_wallet_push::PushKey::from_slice(key).ok())
+        .collect();
+    let preview = match network {
+        Ok(network) => bcr_wallet_push::decrypt_push_preview(&keys, &req.gift_wrap_json, network),
+        Err(_) => bcr_wallet_push::Preview::GENERIC,
     };
-    let keys = nostr::key::Keys::parse(&req.nostr_secret_key)
-        .map_err(|e| invalid("secret key", e.to_string()))?;
-    let event = nostr::event::Event::from_json(&req.gift_wrap_json)
-        .map_err(|e| invalid("gift wrap", e.to_string()))?;
-    let preview = bcr_wallet_transport::preview::decrypt_push_preview(&keys, &event)
-        .await
-        .map_err(|e| WalletError::internal(e.to_string()))?;
-    Ok(preview.map(|p| PushPreviewResponse {
-        kind: match p.kind {
-            bcr_wallet_transport::preview::PushPreviewKind::Payment => PushPreviewKind::Payment,
-            bcr_wallet_transport::preview::PushPreviewKind::PaymentRequest => {
-                PushPreviewKind::PaymentRequest
-            }
-            bcr_wallet_transport::preview::PushPreviewKind::PaymentRequestAction => {
-                PushPreviewKind::PaymentRequestAction
-            }
-        },
-        amount: p.amount,
-        memo: p.memo,
-        action: p.action,
-    }))
+    PushPreviewResponse {
+        title: preview.title.to_owned(),
+        body: preview.body.to_owned(),
+        specific: preview.specific,
+    }
+}
+
+/// The wallet's Nostr secret key, for the iOS notification extension's shared keychain group.
+/// The same key encrypts the wallet's stored proofs at rest, so never share it alongside the database file.
+#[frb]
+pub async fn wallet_nostr_secret_key(
+    req: WalletRequest,
+) -> Result<WalletNostrSecretKeyResponse, WalletError> {
+    let app_state = get_app_state().await;
+    let secret = app_state.wallet_nostr_secret_key(&req.wallet_id)?;
+    WalletNostrSecretKeyResponse::from_secret(&secret)
 }
 
 #[frb]
@@ -1417,34 +1424,13 @@ pub struct SyncedTransaction {
 pub struct WalletSyncResponse {
     pub transactions: Vec<SyncedTransaction>,
     pub payment_requests: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct PushPreviewRequest {
-    pub nostr_secret_key: String,
-    pub gift_wrap_json: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PushPreviewKind {
-    Payment,
-    PaymentRequest,
-    PaymentRequestAction,
-}
-
-#[derive(Debug, Clone)]
-pub struct PushPreviewResponse {
-    pub kind: PushPreviewKind,
-    pub amount: Option<u64>,
-    pub memo: Option<String>,
-    pub action: Option<String>,
+    pub timed_out: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct HandlePushRequest {
     pub event_id: String,
     pub recipient: String,
-    pub relay_url: String,
     pub kind: String,
 }
 
@@ -1456,16 +1442,50 @@ impl HandlePushRequest {
                 WalletErrorCode::InvalidEventId,
             )
         };
+        let kind: u16 = self
+            .kind
+            .parse()
+            .map_err(|e: std::num::ParseIntError| invalid("kind", e.to_string()))?;
+        if kind != nostr::event::Kind::GiftWrap.as_u16() {
+            return Err(invalid("kind", format!("{kind} is not a gift wrap")));
+        }
         Ok(bcr_wallet_transport::push::PushPayload {
             event_id: nostr::event::EventId::parse(&self.event_id)
                 .map_err(|e| invalid("event id", e.to_string()))?,
             recipient: nostr::key::PublicKey::parse(&self.recipient)
                 .map_err(|e| invalid("recipient", e.to_string()))?,
-            relay_url: self.relay_url.clone(),
-            kind: self
-                .kind
-                .parse()
-                .map_err(|e: std::num::ParseIntError| invalid("kind", e.to_string()))?,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct DecryptPushPreviewRequest {
+    pub keys: Vec<Vec<u8>>,
+    pub gift_wrap_json: String,
+    pub network: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushPreviewResponse {
+    pub title: String,
+    pub body: String,
+    pub specific: bool,
+}
+
+#[derive(Clone)]
+pub struct WalletNostrSecretKeyResponse {
+    pub npub: String,
+    pub secret_key: Vec<u8>,
+}
+
+impl WalletNostrSecretKeyResponse {
+    fn from_secret(secret: &bitcoin::secp256k1::SecretKey) -> Result<Self, WalletError> {
+        let bytes = secret.secret_bytes();
+        let key = nostr::key::SecretKey::from_slice(&bytes)
+            .map_err(|e| WalletError::internal(e.to_string()))?;
+        Ok(Self {
+            npub: nostr::key::Keys::new(key).public_key().to_hex(),
+            secret_key: bytes.to_vec(),
         })
     }
 }
@@ -3079,7 +3099,6 @@ mod tests {
         HandlePushRequest {
             event_id: event_id.into(),
             recipient: recipient.into(),
-            relay_url: "wss://relay.example.com".into(),
             kind: kind.into(),
         }
     }
@@ -3090,10 +3109,114 @@ mod tests {
             push_request("not-an-event-id", RECIPIENT, "1059"),
             push_request(EVENT_ID, "not-a-key", "1059"),
             push_request(EVENT_ID, RECIPIENT, "gift-wrap"),
+            push_request(EVENT_ID, RECIPIENT, "1"),
         ] {
             let err = request.payload().unwrap_err();
             assert!(matches!(err.kind, WalletErrorKind::BadRequest));
             assert!(matches!(err.code, WalletErrorCode::InvalidEventId));
+        }
+    }
+
+    #[tokio::test]
+    async fn ffi_sync_once_uses_the_running_wallet_or_opens_and_releases_its_own() {
+        let dir = std::env::temp_dir().join(format!("wallet-ffi-sync-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let req = WalletSyncRequest {
+            config: WalletFfiConfig {
+                db_folder_path: dir.join("wallet.db").to_string_lossy().into_owned(),
+                log_level: "info".into(),
+                job_interval_secs: 60,
+                job_initial_delay_secs: 60,
+                mnemonics: HashMap::new(),
+                esplora_base_urls: vec!["https://esplora.example.com".into()],
+                swap_expiry_minutes: 1,
+                dev_mode: false,
+            },
+            timeout_secs: 1,
+        };
+        let running = AppState::initialize(parse_app_state_config(req.config.clone()))
+            .await
+            .unwrap();
+        WALLET_RUNTIME.lock().await.app_state = Some(Arc::new(running));
+
+        let live = wallet_sync_once(req.clone()).await;
+
+        let running = WALLET_RUNTIME.lock().await.app_state.take().unwrap();
+        Arc::into_inner(running).unwrap().shutdown().await;
+        assert!(live.is_ok());
+
+        assert!(wallet_sync_once(req.clone()).await.is_ok());
+        assert!(wallet_sync_once(req).await.is_ok());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    fn test_keys(byte: u8) -> (bitcoin::secp256k1::PublicKey, nostr::key::Keys) {
+        let secret = bitcoin::secp256k1::SecretKey::from_slice(&[byte; 32]).unwrap();
+        let public = secret.public_key(&bitcoin::secp256k1::Secp256k1::new());
+        let keys = nostr::key::Keys::new(nostr::key::SecretKey::from_slice(&[byte; 32]).unwrap());
+        (public, keys)
+    }
+
+    fn payment_request_action_gift_wrap(
+        seal: &nostr::key::Keys,
+        actor: bitcoin::secp256k1::PublicKey,
+        receiver: &nostr::key::Keys,
+    ) -> String {
+        use nostr::event::FinalizeEvent;
+        let event = bcr_wallet_core::event::Event::new_payment_request_action(
+            bcr_wallet_core::event::PaymentRequestActionPayload::new(
+                Uuid::from_u128(1),
+                bcr_wallet_core::event::PaymentRequestActionKind::Reject,
+                bcr_common::core::NodeId::new(actor, bitcoin::Network::Testnet),
+                None,
+            ),
+        );
+        let envelope: bcr_wallet_core::event::EventEnvelope = event.try_into().unwrap();
+        let content = bitcoin::base58::encode(&borsh::to_vec(&envelope).unwrap());
+        nostr::nips::nip17::PrivateDirectMessageBuilder::new(receiver.public_key(), content)
+            .finalize(seal)
+            .unwrap()
+            .as_json()
+    }
+
+    #[test]
+    fn ffi_preview_forged_is_generic() {
+        let (sender_public, sender) = test_keys(1);
+        let (other_public, _) = test_keys(2);
+        let (_, receiver) = test_keys(3);
+        let genuine = DecryptPushPreviewRequest {
+            keys: vec![receiver.secret_key().to_secret_bytes().to_vec()],
+            gift_wrap_json: payment_request_action_gift_wrap(&sender, sender_public, &receiver),
+            network: "testnet".into(),
+        };
+        assert!(decrypt_push_preview(genuine.clone()).specific);
+
+        for req in [
+            DecryptPushPreviewRequest {
+                gift_wrap_json: payment_request_action_gift_wrap(&sender, other_public, &receiver),
+                ..genuine.clone()
+            },
+            DecryptPushPreviewRequest {
+                network: "bitcoin".into(),
+                ..genuine.clone()
+            },
+            DecryptPushPreviewRequest {
+                network: "not-a-network".into(),
+                ..genuine.clone()
+            },
+            DecryptPushPreviewRequest {
+                keys: vec![],
+                ..genuine.clone()
+            },
+            DecryptPushPreviewRequest {
+                gift_wrap_json: r#"{"id":"00","kind":1059}"#.into(),
+                ..genuine
+            },
+        ] {
+            let preview = decrypt_push_preview(req);
+            assert!(!preview.specific);
+            assert_eq!(preview.title, bcr_wallet_push::Preview::GENERIC.title);
+            assert_eq!(preview.body, bcr_wallet_push::Preview::GENERIC.body);
         }
     }
 }

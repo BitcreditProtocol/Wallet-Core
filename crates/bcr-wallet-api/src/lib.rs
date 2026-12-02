@@ -53,6 +53,7 @@ pub struct AppState {
     purse: Arc<purse::Purse<wallet::Wallet>>,
     db: Arc<Database>,
     cfg: AppStateConfig,
+    mnemonics: std::sync::RwLock<HashMap<String, bip39::Mnemonic>>,
     btc_cl: Arc<external::bitcoin::BitcoinClient>,
 }
 
@@ -61,7 +62,7 @@ impl AppState {
     pub const MINT_THRESHOLD_SAT: u64 = 2000;
     pub const MELT_THRESHOLD_SAT: u64 = 546;
 
-    pub async fn initialize(cfg: AppStateConfig) -> Result<Self> {
+    pub async fn initialize(mut cfg: AppStateConfig) -> Result<Self> {
         init_crypto_provider();
         tracing::debug!("Initializing API");
 
@@ -81,6 +82,7 @@ impl AppState {
         let mut appstate = Self {
             purse: Arc::new(purse),
             db,
+            mnemonics: std::sync::RwLock::new(std::mem::take(&mut cfg.mnemonics)),
             cfg,
             btc_cl,
         };
@@ -97,10 +99,8 @@ impl AppState {
         for wid in w_ids.iter() {
             tracing::debug!("Loading wallet with id: {wid}");
             let mut w_cfg = purse.load_wallet_config(wid).await?;
-            let Some(mnemonic) = self.cfg.mnemonics.get(wid) else {
-                return Err(Error::MnemonicNotFound(wid.to_owned()));
-            };
-            let seed = seed_from_mnemonic(mnemonic);
+            let mnemonic = self.wallet_mnemonic(wid)?;
+            let seed = seed_from_mnemonic(&mnemonic);
             let keypair = keypair_from_seed(seed);
 
             let client = HttpClientExt::new(w_cfg.mint.clone(), self.cfg.mint_timeouts);
@@ -222,6 +222,7 @@ impl AppState {
 
         self.validate_add_wallet(&cfg).await?;
         let network = cfg.network;
+        let mnemonic = cfg.mnemonic.clone();
         let wallet = create_new_wallet(
             cfg,
             AppState::DB_VERSION,
@@ -234,6 +235,7 @@ impl AppState {
         .await?;
 
         let id = purse.add_wallet(wallet.clone()).await?;
+        self.remember_mnemonic(&id, mnemonic);
         // start nostr event listener after initialization
         wallet.read().await.start_nostr_listener(None).await;
 
@@ -250,6 +252,7 @@ impl AppState {
 
         let network = cfg.network;
         self.validate_add_wallet(&cfg).await?;
+        let mnemonic = cfg.mnemonic.clone();
         let wallet = create_new_wallet(
             cfg,
             AppState::DB_VERSION,
@@ -263,6 +266,7 @@ impl AppState {
         let summary = wallet.read().await.restore_local_proofs().await?;
 
         let id = purse.add_wallet(wallet.clone()).await?;
+        self.remember_mnemonic(&id, mnemonic);
         // start nostr event listener after initialization
         wallet.read().await.start_nostr_listener(None).await;
         tracing::debug!("Wallet restored successfully: {summary:?}");
@@ -293,6 +297,10 @@ impl AppState {
         tracing::debug!("delete wallet {wallet_id}");
         let purse = self.get_purse();
         purse.delete_wallet(&wallet_id).await?;
+        self.mnemonics
+            .write()
+            .expect("mnemonics lock")
+            .remove(&wallet_id);
         Ok(())
     }
 
@@ -1107,33 +1115,33 @@ impl AppState {
     ) -> Result<()> {
         tracing::debug!("handle_push({})", payload.event_id);
         let mut handled = Err(Error::WalletNotFound(payload.recipient.to_hex()));
-        for wallet_id in self.get_purse().ids().await {
-            let wallet = self.held_wallet(&wallet_id).await?;
-            let wallet = wallet.read().await;
-            if wallet.node_id().equals_npub(&payload.recipient) {
-                let result = wallet.handle_push(payload.event_id).await;
-                if handled.is_err() {
-                    handled = result;
-                }
+        for wallet_id in self
+            .get_purse()
+            .wallet_ids_by_npub(&payload.recipient)
+            .await?
+        {
+            let result = match self.held_wallet(&wallet_id).await {
+                Ok(wallet) => wallet.read().await.handle_push(payload.event_id).await,
+                Err(e) => Err(e),
+            };
+            if handled.is_err() {
+                handled = result;
             }
         }
         handled
     }
 
-    // Reclaims the Nostr events every wallet missed and runs the regular jobs once
-    pub async fn sync_once(&self) -> Result<SyncReport> {
+    // Reclaims the Nostr events every wallet missed, until the deadline
+    pub async fn sync_once(&self, deadline: tokio::time::Instant) -> SyncReport {
         tracing::debug!("sync_once()");
-        let mut report = SyncReport::default();
+        let mut run = wallet::SyncRun::until(deadline);
         for wallet_id in self.get_purse().ids().await {
-            let wallet = self.held_wallet(&wallet_id).await?;
-            for item in wallet.read().await.sync_once().await {
-                report.push(item);
+            match self.held_wallet(&wallet_id).await {
+                Ok(wallet) => wallet.read().await.sync_once(&mut run).await,
+                Err(e) => tracing::warn!("Could not sync wallet {wallet_id}: {e}"),
             }
         }
-        if !self.execute_regular_jobs().await {
-            tracing::info!("Sync ran the regular jobs with some errors");
-        }
-        Ok(report)
+        run.into_report()
     }
 
     // Stops every wallet's Nostr tasks and drops the state, releasing the database file
@@ -1144,6 +1152,31 @@ impl AppState {
                 wallet.read().await.shutdown().await;
             }
         }
+    }
+
+    // The wallet's Nostr secret key, derived from its mnemonic
+    pub fn wallet_nostr_secret_key(
+        &self,
+        wallet_id: &str,
+    ) -> Result<bitcoin::secp256k1::SecretKey> {
+        let mnemonic = self.wallet_mnemonic(wallet_id)?;
+        Ok(keypair_from_mnemonic(&mnemonic).secret_key())
+    }
+
+    fn wallet_mnemonic(&self, wallet_id: &str) -> Result<bip39::Mnemonic> {
+        self.mnemonics
+            .read()
+            .expect("mnemonics lock")
+            .get(wallet_id)
+            .cloned()
+            .ok_or_else(|| Error::MnemonicNotFound(wallet_id.to_owned()))
+    }
+
+    fn remember_mnemonic(&self, wallet_id: &str, mnemonic: bip39::Mnemonic) {
+        self.mnemonics
+            .write()
+            .expect("mnemonics lock")
+            .insert(wallet_id.to_owned(), mnemonic);
     }
 
     // Retries the reclaim of the wallet's Nostr events whose earlier reclaim failed
@@ -1624,6 +1657,7 @@ mod tests {
         Arc::new(AppState {
             purse,
             db: Arc::new(db),
+            mnemonics: Default::default(),
             cfg: AppStateConfig {
                 db_path,
                 mnemonics: HashMap::new(),
@@ -1634,6 +1668,22 @@ mod tests {
             },
             btc_cl: Arc::new(external::bitcoin::BitcoinClient::new(vec![])),
         })
+    }
+
+    #[tokio::test]
+    async fn nostr_key_is_exported_for_a_wallet_added_after_initialize() {
+        let f = RealProofs::new().await;
+        let app = app_state_of(f.purse.clone());
+        assert!(matches!(
+            app.wallet_nostr_secret_key("w-new"),
+            Err(Error::MnemonicNotFound(_))
+        ));
+        let mnemonic = bip39::Mnemonic::generate(bip39::WordCount::Words12).unwrap();
+        app.remember_mnemonic("w-new", mnemonic.clone());
+        assert_eq!(
+            app.wallet_nostr_secret_key("w-new").unwrap(),
+            keypair_from_mnemonic(&mnemonic).secret_key()
+        );
     }
 
     #[tokio::test]

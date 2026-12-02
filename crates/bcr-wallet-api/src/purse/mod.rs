@@ -160,6 +160,18 @@ impl<Wlt> Purse<Wlt> {
         Ok(res)
     }
 
+    pub async fn wallet_ids_by_npub(&self, npub: &nostr::key::PublicKey) -> Result<Vec<String>> {
+        let mut ids = Vec::new();
+        for id in self.repo.list_ids().await? {
+            match self.repo.load(&id).await {
+                Ok(cfg) if NodeId::new(cfg.pub_key, cfg.network).equals_npub(npub) => ids.push(id),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("Skipping unreadable wallet config {id}: {e}"),
+            }
+        }
+        Ok(ids)
+    }
+
     pub async fn get_wallet(&self, id: &str) -> Option<Arc<RwLock<Wlt>>> {
         self.wallets.read().await.get(id).cloned()
     }
@@ -683,6 +695,70 @@ pub(crate) mod tests {
             .expect("rename works");
 
         purse.delete_wallet(&wlt_id).await.expect("delete works");
+    }
+
+    fn stored_cfg(
+        id: &str,
+        network: bitcoin::Network,
+        pub_key: bitcoin::secp256k1::PublicKey,
+    ) -> WalletConfig {
+        WalletConfig {
+            wallet_id: id.to_owned(),
+            network,
+            pub_key,
+            ..wlt_cfg()
+        }
+    }
+
+    fn purse_storing(cfgs: Vec<WalletConfig>) -> super::Purse<MockWalletApi> {
+        let ids: Vec<String> = cfgs.iter().map(|c| c.wallet_id.clone()).collect();
+        let mut db = MockPurseRepository::new();
+        db.expect_list_ids().returning(move || Ok(ids.clone()));
+        db.expect_load().returning(move |id| {
+            cfgs.iter()
+                .find(|c| c.wallet_id == id)
+                .cloned()
+                .ok_or_else(|| {
+                    bcr_wallet_persistence::error::Error::WalletIdNotFound(id.to_owned())
+                })
+        });
+        purse(Box::new(db))
+    }
+
+    fn npub_of(cfg: &WalletConfig) -> nostr::key::PublicKey {
+        NodeId::new(cfg.pub_key, cfg.network).npub()
+    }
+
+    #[tokio::test]
+    async fn wallet_ids_by_npub_two_networks() {
+        let a = stored_cfg("a", bitcoin::Network::Testnet, test_pub_key());
+        let b = stored_cfg("b", bitcoin::Network::Bitcoin, test_pub_key());
+        let purse = purse_storing(vec![a.clone(), b.clone()]);
+        let mut ids = purse.wallet_ids_by_npub(&npub_of(&a)).await.unwrap();
+        ids.sort();
+        assert_eq!(ids, vec!["a".to_owned(), "b".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn wallet_ids_by_npub_malformed() {
+        let good = stored_cfg("good", bitcoin::Network::Testnet, test_pub_key());
+        let mut ids = vec!["broken".to_owned(), "good".to_owned()];
+        ids.sort();
+        let mut db = MockPurseRepository::new();
+        db.expect_list_ids().returning(move || Ok(ids.clone()));
+        let cfg = good.clone();
+        db.expect_load().returning(move |id| {
+            if id == "good" {
+                Ok(cfg.clone())
+            } else {
+                Err(bcr_wallet_persistence::error::Error::Custom(
+                    "corrupt".to_owned(),
+                ))
+            }
+        });
+        let purse = purse(Box::new(db));
+        let found = purse.wallet_ids_by_npub(&npub_of(&good)).await.unwrap();
+        assert_eq!(found, vec!["good".to_owned()]);
     }
 
     #[tokio::test]

@@ -1,6 +1,5 @@
 use crate::{
-    ClientApi, ConsumerApi, NostrEventChannel, NostrWalletEvent, SortOrder, SyncReport,
-    TransportApi,
+    ClientApi, ConsumerApi, NostrEventChannel, NostrWalletEvent, SortOrder, TransportApi,
     error::{Error, Result},
     push::{DeviceMethod, DeviceRequest, push_url, relay_host_url, sign_device_request},
 };
@@ -10,6 +9,7 @@ use bcr_wallet_core::event::{
     ContactPaymentPayload, ContactPaymentRequestPayload, EventEnvelope, PaymentRequestActionPayload,
 };
 use bcr_wallet_persistence::{NostrEventOffset, NostrQueuedMessage, NostrRepository};
+use bcr_wallet_push::{Classified, PushKind};
 use bitcoin::secp256k1::Keypair;
 use futures::StreamExt;
 use nostr::{
@@ -18,8 +18,7 @@ use nostr::{
     key::{Keys, PublicKey},
     nips::{
         nip17::PrivateDirectMessageBuilder,
-        nip19::{FromBech32, Nip19Profile, ToBech32},
-        nip59::UnwrappedGift,
+        nip19::{FromBech32, Nip19Profile},
         nip65::{RelayList, RelayMetadata, extract_relay_list},
     },
     types::{RelayUrl, Timestamp},
@@ -96,6 +95,14 @@ impl Client {
         Ok(())
     }
 
+    async fn has_connected_relays(&self) -> bool {
+        self.client
+            .relays()
+            .await
+            .values()
+            .any(|relay| relay.status() == RelayStatus::Connected)
+    }
+
     fn signer(&self) -> Keys {
         self.signer.clone()
     }
@@ -166,6 +173,10 @@ impl Client {
                 tracing::error!("Failed to fetch Nostr events: {e}");
                 Error::Network("Failed to fetch Nostr events".to_string())
             })?;
+        if events.is_empty() && !self.has_connected_relays().await {
+            tracing::error!("Failed to fetch Nostr events: no relay is reachable");
+            return Err(Error::Network("No Nostr relay is reachable".to_string()));
+        }
         let mut events = events.into_iter().collect::<Vec<Event>>();
         if Some(SortOrder::Asc) == order {
             events.reverse();
@@ -314,12 +325,7 @@ impl TransportApi for Transport {
     }
 
     async fn has_connected_relays(&self) -> bool {
-        self.client
-            .client
-            .relays()
-            .await
-            .values()
-            .any(|relay| relay.status() == RelayStatus::Connected)
+        self.client.has_connected_relays().await
     }
 
     async fn queue_retry_message(&self, recipient: Option<String>, payload: String) -> Result<()> {
@@ -591,80 +597,6 @@ impl ConsumerApi for Consumer {
 
         Ok(tasks)
     }
-
-    async fn sync_once(&self) -> Result<SyncReport> {
-        let client = &self.client;
-        client
-            .client
-            .connect()
-            .and_wait(client.push_timeout())
-            .await;
-        client.connected.store(true, Ordering::SeqCst);
-        if !client
-            .client
-            .relays()
-            .await
-            .values()
-            .any(|relay| relay.status() == RelayStatus::Connected)
-        {
-            return Err(Error::Network("no relay reachable".to_string()));
-        }
-
-        let since = catch_up_since(get_offset(&self.nostr_store).await);
-        let filter = Filter::new()
-            .kind(Kind::GiftWrap)
-            .pubkey(client.signer.public_key())
-            .since(since);
-        let events = client
-            .fetch_events_within(filter, Some(SortOrder::Asc), None, client.push_timeout())
-            .await?;
-        Ok(process_catch_up(
-            events,
-            &client.signer,
-            &self.nostr_store,
-            &self.event_channel,
-        )
-        .await)
-    }
-}
-
-/// NIP-59 randomises a gift wrap's `created_at` up to two days into the past, so catching up
-/// from the stored offset must reach back that far to see every wrap the offset has not covered.
-const GIFT_WRAP_TIMESTAMP_TWEAK_SECS: u64 = 2 * 24 * 60 * 60;
-
-fn catch_up_since(offset: Timestamp) -> Timestamp {
-    Timestamp::from_secs(
-        offset
-            .as_secs()
-            .saturating_sub(GIFT_WRAP_TIMESTAMP_TWEAK_SECS),
-    )
-}
-
-async fn process_catch_up(
-    events: Vec<Event>,
-    signer: &Keys,
-    offset_store: &Arc<dyn NostrRepository>,
-    event_channel: &NostrEventChannel,
-) -> SyncReport {
-    let mut report = SyncReport::default();
-    let signer = Arc::new(signer.clone());
-    for event in events {
-        if !should_process(Box::new(event.clone()), offset_store, Timestamp::zero()).await {
-            continue;
-        }
-        let id = event.id;
-        let Ok((success, time)) =
-            process_event(Box::new(event), signer.clone(), event_channel.clone()).await
-        else {
-            continue;
-        };
-        add_offset(offset_store, id, time, success).await;
-        report.processed += 1;
-        if !success {
-            report.failed += 1;
-        }
-    }
-    report
 }
 
 async fn add_offset(
@@ -739,73 +671,59 @@ async fn handle_nip17_direct_message(
     Ok(())
 }
 
-pub(crate) async fn decode_nip17_direct_message(
+async fn decode_nip17_direct_message(
     event: &Event,
     signer: &Keys,
 ) -> Result<Option<NostrWalletEvent>> {
-    let UnwrappedGift { rumor, sender } =
-        UnwrappedGift::from_gift_wrap_async(signer, event).await?;
-    let sender_npub = sender.to_bech32();
-    let sender_pub_key = sender.to_hex();
-    if rumor.kind != nostr::event::Kind::PrivateDirectMessage {
-        tracing::debug!(
-            "Nostr nip 17 message with id: {} is not private direct message - ignoring",
-            event.id
-        );
+    let Some(classified) = bcr_wallet_push::unwrap_and_classify(signer, event).await? else {
         return Ok(None);
-    }
-    let event_id = event.id;
-    if let Ok(data) = base58::decode(rumor.content.as_str())
-        && let Ok(envelope) = borsh::from_slice::<EventEnvelope>(&data)
-    {
-        tracing::debug!(
-            "Processing event: {} {} from {sender_npub:?} (hex: {sender_pub_key})",
-            envelope.event_type,
-            envelope.version
-        );
-        let decoded = match envelope.event_type {
-            bcr_wallet_core::event::EventType::ContactPayment => {
-                borsh::from_slice::<ContactPaymentPayload>(&envelope.data)
-                    .ok()
-                    .map(|payload| NostrWalletEvent::ContactPayment {
-                        event_id,
-                        payload,
-                        sender,
-                    })
-            }
-            bcr_wallet_core::event::EventType::ContactPaymentRequest => {
-                borsh::from_slice::<ContactPaymentRequestPayload>(&envelope.data)
-                    .ok()
-                    .map(|payload| NostrWalletEvent::ContactPaymentRequest {
-                        event_id,
-                        payload,
-                        sender,
-                    })
-            }
-            bcr_wallet_core::event::EventType::PaymentRequestAction => {
-                borsh::from_slice::<PaymentRequestActionPayload>(&envelope.data)
-                    .ok()
-                    .map(|payload| NostrWalletEvent::PaymentRequestAction {
-                        event_id,
-                        payload,
-                        sender,
-                    })
-            }
-        };
-        return Ok(decoded);
-    }
-    if let Ok(payload) = serde_json::from_str::<cdk18::PaymentRequestPayload>(&rumor.content) {
-        return Ok(Some(NostrWalletEvent::Cdk18Payment {
-            event_id,
-            payload,
-            sender,
-        }));
-    }
+    };
+    let Classified {
+        event_id,
+        seal_sender: sender,
+        kind,
+        payload,
+        ..
+    } = classified;
     tracing::debug!(
-        "Nostr nip 17 message with id: {} wasn't of any type we handle - ignoring",
-        event.id
+        "Processing event: {event_id} {kind:?} from {}",
+        sender.to_hex()
     );
-    Ok(None)
+    let decoded = match kind {
+        PushKind::ContactPayment => borsh::from_slice::<ContactPaymentPayload>(&payload)
+            .ok()
+            .map(|payload| NostrWalletEvent::ContactPayment {
+                event_id,
+                payload,
+                sender,
+            }),
+        PushKind::ContactPaymentRequest => {
+            borsh::from_slice::<ContactPaymentRequestPayload>(&payload)
+                .ok()
+                .map(|payload| NostrWalletEvent::ContactPaymentRequest {
+                    event_id,
+                    payload,
+                    sender,
+                })
+        }
+        PushKind::PaymentRequestAction => {
+            borsh::from_slice::<PaymentRequestActionPayload>(&payload)
+                .ok()
+                .map(|payload| NostrWalletEvent::PaymentRequestAction {
+                    event_id,
+                    payload,
+                    sender,
+                })
+        }
+        PushKind::Cdk18 => serde_json::from_slice::<cdk18::PaymentRequestPayload>(&payload)
+            .ok()
+            .map(|payload| NostrWalletEvent::Cdk18Payment {
+                event_id,
+                payload,
+                sender,
+            }),
+    };
+    Ok(decoded)
 }
 
 async fn should_process(
@@ -843,6 +761,7 @@ mod tests {
     };
     use bcr_wallet_core::event::PaymentRequestActionKind;
     use bcr_wallet_persistence::MockNostrRepository;
+    use nostr::event::FinalizeUnsignedEvent;
     use std::str::FromStr;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::{
@@ -882,6 +801,14 @@ mod tests {
             platform: Platform::Android,
             token: "token".to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn fetch_fails_when_no_relay_is_reachable() {
+        let (refusing, _) = relay_counting_requests("400 Bad Request").await;
+        let transport = transport(vec![refusing]).await;
+        let fetched = transport.fetch_gift_wraps_since(Timestamp::zero()).await;
+        assert!(matches!(fetched, Err(Error::Network(_))), "{fetched:?}");
     }
 
     #[tokio::test]
@@ -993,6 +920,383 @@ mod tests {
         assert_eq!(received_payload.action, payload.action);
     }
 
+    const NODE_ID: &str =
+        "bitcrt03205b8dec12bc9e879f5b517aa32192a2550e88adcee3e54ec2c7294802568fef";
+
+    fn node_id() -> NodeId {
+        NodeId::from_str(NODE_ID).unwrap()
+    }
+
+    fn mint() -> MintUrl {
+        MintUrl::from_str("https://mint.example").unwrap()
+    }
+
+    fn envelope_content<T: borsh::BorshSerialize>(
+        event: bcr_wallet_core::event::Event<T>,
+    ) -> String {
+        let envelope: EventEnvelope = event.try_into().unwrap();
+        base58::encode(&borsh::to_vec(&envelope).unwrap())
+    }
+
+    fn wrap(content: String, sender: &Keys, receiver: &Keys) -> Event {
+        PrivateDirectMessageBuilder::new(receiver.public_key(), content)
+            .finalize(sender)
+            .unwrap()
+    }
+
+    fn contact_payment_content() -> String {
+        envelope_content(bcr_wallet_core::event::Event::new_contact_payment(
+            ContactPaymentPayload {
+                payment_request_id: Some(uuid::Uuid::new_v4()),
+                sender: node_id(),
+                proofs: vec![],
+                memo: None,
+                mint: mint(),
+                unit: CurrencyUnit::Sat,
+                created_at: 1,
+            },
+        ))
+    }
+
+    fn cdk18_content() -> String {
+        serde_json::to_string(&cdk18::PaymentRequestPayload {
+            id: None,
+            memo: None,
+            mint: mint(),
+            unit: CurrencyUnit::Sat,
+            proofs: vec![],
+        })
+        .unwrap()
+    }
+
+    fn payment_request_content() -> String {
+        envelope_content(bcr_wallet_core::event::Event::new_contact_payment_request(
+            ContactPaymentRequestPayload::new(
+                node_id(),
+                5.into(),
+                CurrencyUnit::Sat,
+                None,
+                None,
+                mint(),
+            ),
+        ))
+    }
+
+    fn payment_request_action_content() -> String {
+        envelope_content(bcr_wallet_core::event::Event::new_payment_request_action(
+            PaymentRequestActionPayload::new(
+                uuid::Uuid::new_v4(),
+                PaymentRequestActionKind::Reject,
+                node_id(),
+                None,
+            ),
+        ))
+    }
+
+    /// The wallet's own decoding of a rumor, independent of `unwrap_and_classify`.
+    fn wallet_oracle(content: &str) -> Option<(PushKind, Option<NodeId>)> {
+        if let Ok(data) = base58::decode(content)
+            && let Ok(envelope) = borsh::from_slice::<EventEnvelope>(&data)
+        {
+            return match envelope.event_type {
+                bcr_wallet_core::event::EventType::ContactPayment => {
+                    borsh::from_slice::<ContactPaymentPayload>(&envelope.data)
+                        .ok()
+                        .map(|p| (PushKind::ContactPayment, Some(p.sender)))
+                }
+                bcr_wallet_core::event::EventType::ContactPaymentRequest => {
+                    borsh::from_slice::<ContactPaymentRequestPayload>(&envelope.data)
+                        .ok()
+                        .map(|p| (PushKind::ContactPaymentRequest, Some(p.sender)))
+                }
+                bcr_wallet_core::event::EventType::PaymentRequestAction => {
+                    borsh::from_slice::<PaymentRequestActionPayload>(&envelope.data)
+                        .ok()
+                        .map(|p| (PushKind::PaymentRequestAction, Some(p.actor)))
+                }
+            };
+        }
+        serde_json::from_str::<cdk18::PaymentRequestPayload>(content)
+            .ok()
+            .map(|_| (PushKind::Cdk18, None))
+    }
+
+    fn as_claimed(id: &NodeId) -> bcr_wallet_push::ClaimedSender {
+        bcr_wallet_push::ClaimedSender {
+            network: id.network(),
+            npub: id.npub(),
+        }
+    }
+
+    async fn assert_wallet_and_push_agree(content: String, expected: PushKind) {
+        let sender = Keys::generate();
+        let receiver = Keys::generate();
+        let gift_wrap = wrap(content.clone(), &sender, &receiver);
+
+        let classified = bcr_wallet_push::unwrap_and_classify(&receiver, &gift_wrap)
+            .await
+            .unwrap()
+            .expect("classified");
+        let decoded = decode_nip17_direct_message(&gift_wrap, &receiver)
+            .await
+            .unwrap()
+            .expect("decoded");
+        let (oracle_kind, oracle_sender) = wallet_oracle(&content).expect("oracle decodes");
+
+        assert_eq!(classified.kind, expected);
+        assert_eq!(classified.seal_sender, sender.public_key());
+        assert_eq!(classified.event_id, decoded.event_id());
+        let kind = match &decoded {
+            NostrWalletEvent::ContactPayment { .. } => PushKind::ContactPayment,
+            NostrWalletEvent::Cdk18Payment { .. } => PushKind::Cdk18,
+            NostrWalletEvent::ContactPaymentRequest { .. } => PushKind::ContactPaymentRequest,
+            NostrWalletEvent::PaymentRequestAction { .. } => PushKind::PaymentRequestAction,
+        };
+        assert_eq!(classified.kind, kind);
+        assert_eq!(classified.kind, oracle_kind);
+        assert_eq!(
+            classified.claimed_sender,
+            oracle_sender.as_ref().map(as_claimed)
+        );
+    }
+
+    const GOLDEN_ACTION_ENVELOPE: &str = "0203000000312e306600000000000000000000000000000000000001014800000062697463726d30323739626536363765663964636262616335356130363239356365383730623037303239626663646232646365323864393539663238313562313666383137393800f153650000000000";
+    const GENERATOR_ACTOR: &str =
+        "bitcrm0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+    fn golden_action_content() -> String {
+        let bytes: Vec<u8> = (0..GOLDEN_ACTION_ENVELOPE.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&GOLDEN_ACTION_ENVELOPE[i..i + 2], 16).unwrap())
+            .collect();
+        base58::encode(&bytes)
+    }
+
+    #[test]
+    fn wallet_types_serialize_to_the_golden_envelope() {
+        let envelope: EventEnvelope = bcr_wallet_core::event::Event::new_payment_request_action(
+            PaymentRequestActionPayload {
+                payment_request_id: uuid::Uuid::from_u128(1),
+                action: PaymentRequestActionKind::Reject,
+                actor: NodeId::from_str(GENERATOR_ACTOR).unwrap(),
+                acted_at: 1_700_000_000,
+                reason: None,
+            },
+        )
+        .try_into()
+        .unwrap();
+        assert_eq!(
+            base58::encode(&borsh::to_vec(&envelope).unwrap()),
+            golden_action_content()
+        );
+    }
+
+    #[tokio::test]
+    async fn golden_action_envelope_agrees_with_wallet_decoding() {
+        let content = golden_action_content();
+        assert_wallet_and_push_agree(content.clone(), PushKind::PaymentRequestAction).await;
+        let (_, actor) = wallet_oracle(&content).unwrap();
+        let actor = actor.unwrap();
+        assert_eq!(actor.network(), bitcoin::Network::Bitcoin);
+        let sender = Keys::generate();
+        let receiver = Keys::generate();
+        let classified =
+            bcr_wallet_push::unwrap_and_classify(&receiver, &wrap(content, &sender, &receiver))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(classified.claimed_sender, Some(as_claimed(&actor)));
+    }
+
+    #[tokio::test]
+    async fn every_network_char_agrees_with_node_id() {
+        for c in ['m', 't', 'T', 's', 'r'] {
+            let text = format!("bitcr{c}{}", &GENERATOR_ACTOR[6..]);
+            let actor = NodeId::from_str(&text).unwrap();
+            let content =
+                envelope_content(bcr_wallet_core::event::Event::new_payment_request_action(
+                    PaymentRequestActionPayload::new(
+                        uuid::Uuid::from_u128(1),
+                        PaymentRequestActionKind::Reject,
+                        actor.clone(),
+                        None,
+                    ),
+                ));
+            let receiver = Keys::generate();
+            let classified = bcr_wallet_push::unwrap_and_classify(
+                &receiver,
+                &wrap(content, &Keys::generate(), &receiver),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(classified.claimed_sender, Some(as_claimed(&actor)));
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_event_type_is_ignored_by_wallet_and_push() {
+        let mut data = base58::decode(&golden_action_content()).unwrap();
+        data[0] = 3;
+        let content = base58::encode(&data);
+        assert!(wallet_oracle(&content).is_none());
+        let receiver = Keys::generate();
+        let gift_wrap = wrap(content, &Keys::generate(), &receiver);
+        assert!(
+            bcr_wallet_push::unwrap_and_classify(&receiver, &gift_wrap)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn agree_contact_payment() {
+        assert_wallet_and_push_agree(contact_payment_content(), PushKind::ContactPayment).await;
+    }
+
+    #[tokio::test]
+    async fn payment_with_every_proof_shape_agrees_and_is_previewed() {
+        use bcr_common::cashu::{
+            Amount, HTLCWitness, Id, P2PKWitness, Proof, ProofDleq, SecretKey, Witness,
+            secret::Secret,
+        };
+        let proof = |witness: Option<Witness>, dleq: bool| {
+            let mut p = Proof::new(
+                Amount::from(8),
+                Id::from_str("00deadbeef123456").unwrap(),
+                Secret::generate(),
+                SecretKey::generate().public_key(),
+            );
+            p.witness = witness;
+            if dleq {
+                p.dleq = Some(ProofDleq::new(
+                    SecretKey::generate(),
+                    SecretKey::generate(),
+                    SecretKey::generate(),
+                ));
+            }
+            p
+        };
+        let proofs = vec![
+            proof(None, false),
+            proof(None, true),
+            proof(
+                Some(Witness::P2PKWitness(P2PKWitness {
+                    signatures: vec!["ab".into()],
+                })),
+                true,
+            ),
+            proof(
+                Some(Witness::HTLCWitness(HTLCWitness {
+                    preimage: "ab".into(),
+                    signatures: Some(vec!["cd".into()]),
+                })),
+                true,
+            ),
+            proof(
+                Some(Witness::HTLCWitness(HTLCWitness {
+                    preimage: "ab".into(),
+                    signatures: None,
+                })),
+                false,
+            ),
+        ];
+        let sender = Keys::generate();
+        let receiver = Keys::generate();
+        let claimed =
+            NodeId::from_str(&format!("bitcrt02{}", sender.public_key().to_hex())).unwrap();
+        let content = envelope_content(bcr_wallet_core::event::Event::new_contact_payment(
+            ContactPaymentPayload {
+                payment_request_id: None,
+                sender: claimed,
+                proofs,
+                memo: Some("m".into()),
+                mint: mint(),
+                unit: CurrencyUnit::Sat,
+                created_at: 1,
+            },
+        ));
+        let gift_wrap = wrap(content.clone(), &sender, &receiver);
+        assert!(wallet_oracle(&content).is_some());
+        assert!(
+            decode_nip17_direct_message(&gift_wrap, &receiver)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let key =
+            bcr_wallet_push::PushKey::from_slice(&receiver.secret_key().to_secret_bytes()).unwrap();
+        let preview = bcr_wallet_push::decrypt_push_preview(
+            &[key],
+            &gift_wrap.as_json(),
+            bitcoin::Network::Testnet,
+        );
+        assert!(preview.specific);
+    }
+
+    #[tokio::test]
+    async fn agree_cdk18() {
+        assert_wallet_and_push_agree(cdk18_content(), PushKind::Cdk18).await;
+    }
+
+    #[tokio::test]
+    async fn agree_payment_request() {
+        assert_wallet_and_push_agree(payment_request_content(), PushKind::ContactPaymentRequest)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn agree_payment_request_action() {
+        assert_wallet_and_push_agree(
+            payment_request_action_content(),
+            PushKind::PaymentRequestAction,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn agree_non_dm() {
+        let sender = Keys::generate();
+        let receiver = Keys::generate();
+        let rumor = nostr::event::EventBuilder::new(Kind::TextNote, "hello")
+            .finalize_unsigned(sender.public_key());
+        let gift_wrap = nostr::nips::nip59::GiftWrapBuilder::new(receiver.public_key(), rumor)
+            .finalize(&sender)
+            .unwrap();
+        assert!(
+            bcr_wallet_push::unwrap_and_classify(&receiver, &gift_wrap)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            decode_nip17_direct_message(&gift_wrap, &receiver)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn agree_garbage_content() {
+        let sender = Keys::generate();
+        let receiver = Keys::generate();
+        let gift_wrap = wrap("not a payload".into(), &sender, &receiver);
+        assert!(
+            bcr_wallet_push::unwrap_and_classify(&receiver, &gift_wrap)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            decode_nip17_direct_message(&gift_wrap, &receiver)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
     #[test]
     fn legacy_cdk18_and_envelope_payloads_are_retried() {
         let cdk18 = serde_json::to_string(&cdk18::PaymentRequestPayload {
@@ -1023,131 +1327,5 @@ mod tests {
         assert!(is_private_payload(&cdk18));
         assert!(is_private_payload(&envelope));
         assert!(!is_private_payload("not a payload"));
-    }
-
-    fn memory_offset_store() -> (Arc<dyn NostrRepository>, Arc<std::sync::Mutex<Vec<String>>>) {
-        let recorded = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let mut store = MockNostrRepository::new();
-        let seen = recorded.clone();
-        store
-            .expect_is_processed()
-            .returning(move |id| Ok(seen.lock().unwrap().iter().any(|r| r == id)));
-        let written = recorded.clone();
-        store.expect_add_event().returning(move |entry| {
-            written.lock().unwrap().push(entry.event_id);
-            Ok(())
-        });
-        (Arc::new(store), recorded)
-    }
-
-    fn payment_request_wrap(receiver: &Keys) -> Event {
-        let payload = ContactPaymentRequestPayload::new(
-            NodeId::from_str(
-                "bitcrt03205b8dec12bc9e879f5b517aa32192a2550e88adcee3e54ec2c7294802568fef",
-            )
-            .unwrap(),
-            bcr_common::cashu::Amount::from(21000),
-            CurrencyUnit::Sat,
-            None,
-            None,
-            MintUrl::from_str("https://mint.example.com").unwrap(),
-        );
-        let envelope: EventEnvelope =
-            bcr_wallet_core::event::Event::new_contact_payment_request(payload)
-                .try_into()
-                .unwrap();
-        PrivateDirectMessageBuilder::new(
-            receiver.public_key(),
-            base58::encode(&borsh::to_vec(&envelope).unwrap()),
-        )
-        .finalize(&Keys::generate())
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn sync_partial_timeout_rerun_once() {
-        let receiver = Keys::generate();
-        let (store, recorded) = memory_offset_store();
-        let channel = NostrEventChannel::new();
-        let mut published = channel.subscribe();
-        let wraps: Vec<Event> = (0..3).map(|_| payment_request_wrap(&receiver)).collect();
-
-        let partial = process_catch_up(wraps[..2].to_vec(), &receiver, &store, &channel).await;
-        let rerun = process_catch_up(wraps.clone(), &receiver, &store, &channel).await;
-
-        assert_eq!(
-            partial,
-            SyncReport {
-                processed: 2,
-                failed: 0
-            }
-        );
-        assert_eq!(
-            rerun,
-            SyncReport {
-                processed: 1,
-                failed: 0
-            }
-        );
-        let mut ids = vec![];
-        while let Ok(event) = published.try_recv() {
-            ids.push(event.event_id());
-        }
-        let mut expected: Vec<_> = wraps.iter().map(|w| w.id).collect();
-        ids.sort();
-        expected.sort();
-        assert_eq!(ids, expected);
-        assert_eq!(recorded.lock().unwrap().len(), 3);
-    }
-
-    #[tokio::test]
-    async fn sync_decode_failure_recorded_once() {
-        let receiver = Keys::generate();
-        let (store, recorded) = memory_offset_store();
-        let channel = NostrEventChannel::new();
-        let undecodable = payment_request_wrap(&Keys::generate());
-
-        let first = process_catch_up(vec![undecodable.clone()], &receiver, &store, &channel).await;
-        let second = process_catch_up(vec![undecodable.clone()], &receiver, &store, &channel).await;
-
-        assert_eq!(
-            first,
-            SyncReport {
-                processed: 1,
-                failed: 1
-            }
-        );
-        assert_eq!(second, SyncReport::default());
-        assert_eq!(*recorded.lock().unwrap(), vec![undecodable.id.to_hex()]);
-    }
-
-    #[tokio::test]
-    async fn sync_no_relay_reachable() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let closed = RelayUrl::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
-        drop(listener);
-        let keys = Keypair::new(
-            &bitcoin::secp256k1::Secp256k1::new(),
-            &mut bitcoin::secp256k1::rand::thread_rng(),
-        );
-        let client = Arc::new(Client::new(&keys, vec![closed]).await.unwrap());
-        let consumer = Consumer::new(
-            client,
-            Arc::new(MockNostrRepository::new()),
-            NostrEventChannel::new(),
-        );
-
-        let err = consumer.sync_once().await.unwrap_err();
-
-        assert!(matches!(err, Error::Network(m) if m == "no relay reachable"));
-    }
-
-    #[test]
-    fn catch_up_reaches_back_past_the_gift_wrap_timestamp_tweak() {
-        assert_eq!(catch_up_since(Timestamp::zero()), Timestamp::zero());
-        assert_eq!(
-            catch_up_since(Timestamp::from_secs(1_000_000)).as_secs(),
-            1_000_000 - GIFT_WRAP_TIMESTAMP_TWEAK_SECS
-        );
     }
 }
