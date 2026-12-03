@@ -14,7 +14,8 @@ use crate::{
     wallet::{
         api::WalletApi,
         types::{
-            PayReference, SwapConfig, WalletBalance, WalletDetailedBalanceEntry, WalletPaymentType,
+            PayReference, SwapConfig, SyncReport, SyncedItem, WalletBalance,
+            WalletDetailedBalanceEntry, WalletPaymentType,
         },
         util::tx_can_be_refreshed,
     },
@@ -73,6 +74,16 @@ const CHECK_STATE_CHUNK: usize = 100;
 const PUSH_CLAIM_RENEW_SECS: u64 = 30;
 const CATCH_UP_WINDOW_SECS: u64 = 7 * 24 * 60 * 60;
 
+fn derived_tx_id(from: &[u8], purpose: &[u8]) -> Uuid {
+    let hash = Sha256::hash(&[from, purpose].concat());
+    Uuid::from_slice(&hash.as_byte_array()[..16]).expect("16 bytes")
+}
+
+fn catch_up_since(offset: nostr::types::Timestamp) -> nostr::types::Timestamp {
+    let start = offset.as_secs().saturating_sub(CATCH_UP_WINDOW_SECS);
+    nostr::types::Timestamp::from_secs(start.min(nostr::types::Timestamp::now().as_secs()))
+}
+
 pub type NostrReceiver = broadcast::Receiver<NostrWalletEvent>;
 
 pub struct NostrListener {
@@ -129,7 +140,14 @@ pub(crate) fn is_authentic_sender(
     sender: &nostr::key::PublicKey,
     network: bitcoin::Network,
 ) -> bool {
-    claimed.network() == network && claimed.equals_npub(sender)
+    bcr_wallet_push::is_authentic_sender(
+        &bcr_wallet_push::ClaimedSender {
+            network: claimed.network(),
+            npub: claimed.npub(),
+        },
+        sender,
+        network,
+    )
 }
 
 impl Wallet {
@@ -364,8 +382,8 @@ impl Wallet {
         });
     }
 
-    async fn handle_wallet_event(&self, evt: NostrWalletEvent) -> Result<()> {
-        match evt {
+    async fn handle_wallet_event(&self, evt: NostrWalletEvent) -> Result<Option<SyncedItem>> {
+        let item = match evt {
             NostrWalletEvent::ContactPaymentRequest {
                 sender,
                 payload,
@@ -376,7 +394,7 @@ impl Wallet {
                         "Rejected incoming Contact payment request: claimed sender {} is not on this network or not the authenticated Nostr sender {sender}",
                         payload.sender
                     );
-                    return Ok(());
+                    return Ok(None);
                 }
                 let pending_incoming_payment_request: PaymentRequest = payload.into();
                 let payment_request_id = pending_incoming_payment_request.id;
@@ -385,6 +403,7 @@ impl Wallet {
                     pending_incoming_payment_request,
                 )
                 .await;
+                let is_new = added.is_ok();
                 if !matches!(
                     added,
                     Err(Error::Database(
@@ -398,6 +417,9 @@ impl Wallet {
                 tracing::info!(
                     "Received contact payment request {payment_request_id} from {sender}, event_id: {event_id}"
                 );
+                is_new.then_some(SyncedItem::PaymentRequest {
+                    id: payment_request_id,
+                })
             }
             NostrWalletEvent::PaymentRequestAction {
                 payload,
@@ -412,6 +434,7 @@ impl Wallet {
                             "Could not apply payment request action for {payment_request_id}: {e}"
                         )
                     })?;
+                None
             }
             NostrWalletEvent::Cdk18Payment {
                 payload, event_id, ..
@@ -437,6 +460,10 @@ impl Wallet {
                 tracing::info!(
                     "Received legacy Cdk18 payment for {amount} with Transaction ID: {tx_id}"
                 );
+                Some(SyncedItem::Transaction {
+                    id: tx_id,
+                    payment_type: PaymentType::PaymentRequest,
+                })
             }
             NostrWalletEvent::ContactPayment {
                 payload,
@@ -448,10 +475,15 @@ impl Wallet {
                         "Rejected incoming Contact payment: claimed sender {} is not on this network or not the authenticated Nostr sender {sender}",
                         payload.sender
                     );
-                    return Ok(());
+                    return Ok(None);
                 }
                 let amount = payload.proofs.total_amount().unwrap_or(Amount::ZERO);
                 let unit = payload.unit.clone();
+                let payment_type = if payload.payment_request_id.is_some() {
+                    PaymentType::PaymentRequest
+                } else {
+                    PaymentType::Contact
+                };
                 let tx_id = <Self as api::WalletApi>::receive_proofs(
                     self,
                     payload.proofs,
@@ -459,11 +491,7 @@ impl Wallet {
                     from_mint_url(&payload.mint),
                     time::OffsetDateTime::now_utc().unix_timestamp() as u64,
                     payload.memo,
-                    if payload.payment_request_id.is_some() {
-                        PaymentType::PaymentRequest
-                    } else {
-                        PaymentType::Contact
-                    },
+                    payment_type,
                     TransactionStatus::Settled,
                     payload.payment_request_id,
                     Some(payload.sender.clone()),
@@ -491,9 +519,13 @@ impl Wallet {
                     "Received Contact Payment from {} for {amount} with Transaction ID: {tx_id}",
                     payload.sender
                 );
+                Some(SyncedItem::Transaction {
+                    id: tx_id,
+                    payment_type,
+                })
             }
-        }
-        Ok(())
+        };
+        Ok(item)
     }
 
     pub async fn register_push_token(&self, request: DeviceRequest) -> Result<()> {
@@ -513,21 +545,16 @@ impl Wallet {
     pub async fn handle_push(&self, event_id: EventId) -> Result<()> {
         let id = event_id.to_hex();
         self.nostr_repo.record_push_receipt(&id).await?;
-        let named = self.reclaim_due(Some(event_id)).await.unwrap_or_else(|e| {
-            tracing::warn!("Could not reclaim pushed event {id}, catching up: {e}");
-            Vec::new()
-        });
-        let offset = self.nostr_repo.current_offset().await?;
-        let since = nostr::types::Timestamp::from_secs(
-            offset.as_secs().saturating_sub(CATCH_UP_WINDOW_SECS),
-        );
-        let missed = self.nostr_transport.fetch_gift_wraps_since(since).await?;
-        let mut found = named.contains(&event_id);
-        for event in &missed {
-            found |= event.id == event_id;
-            self.reclaim_gift_wrap(event).await?;
-        }
-        if !found {
+        let mut run = SyncRun::default();
+        let named = self
+            .reclaim_due(Some(event_id), &mut run)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("Could not reclaim pushed event {id}, catching up: {e}");
+                Vec::new()
+            });
+        let missed = self.catch_up(&mut run).await?;
+        if !named.contains(&event_id) && !missed.contains(&event_id) {
             let claim = self.nostr_repo.push_claim(&id).await?;
             if !claim.is_some_and(|c| c.completed_at.is_some()) {
                 return Err(Error::PushedEventNotFound(event_id));
@@ -536,11 +563,52 @@ impl Wallet {
         Ok(())
     }
 
-    pub async fn retry_push_reclaims(&self) -> Result<usize> {
-        Ok(self.reclaim_due(None).await?.len())
+    pub async fn shutdown(&self) {
+        self.nostr_shutdown.cancel();
+        let listener = self.nostr_listener.lock().unwrap().take();
+        if let Some(listener) = listener {
+            listener.stop().await;
+        }
+        self.nostr_transport.shutdown().await;
     }
 
-    async fn reclaim_due(&self, pushed: Option<EventId>) -> Result<Vec<EventId>> {
+    pub async fn sync_once(&self, run: &mut SyncRun) {
+        if let Err(e) = self.reclaim_due(None, run).await {
+            tracing::warn!("Could not reclaim due push events: {e}");
+        }
+        if let Err(e) = self.catch_up(run).await {
+            tracing::warn!("Could not catch up on Nostr events: {e}");
+        }
+    }
+
+    pub async fn retry_push_reclaims(&self) -> Result<usize> {
+        Ok(self.reclaim_due(None, &mut SyncRun::default()).await?.len())
+    }
+
+    async fn catch_up(&self, run: &mut SyncRun) -> Result<Vec<EventId>> {
+        let offset = self.nostr_repo.current_offset().await?;
+        let since = catch_up_since(offset);
+        let Some(missed) = run
+            .within(self.nostr_transport.fetch_gift_wraps_since(since))
+            .await
+        else {
+            return Ok(Vec::new());
+        };
+        let missed = missed?;
+        for event in &missed {
+            if run.expired() {
+                break;
+            }
+            self.reclaim_gift_wrap(event, run).await?;
+        }
+        Ok(missed.iter().map(|event| event.id).collect())
+    }
+
+    async fn reclaim_due(
+        &self,
+        pushed: Option<EventId>,
+        run: &mut SyncRun,
+    ) -> Result<Vec<EventId>> {
         let due: Vec<EventId> = self
             .nostr_repo
             .due_push_retries()
@@ -552,12 +620,21 @@ impl Wallet {
         if ids.is_empty() {
             return Ok(ids);
         }
-        let events = self.nostr_transport.fetch_gift_wraps(ids).await?;
+        let Some(events) = run.within(self.nostr_transport.fetch_gift_wraps(ids)).await else {
+            return Ok(Vec::new());
+        };
+        let events = events?;
         let fetched: Vec<EventId> = events.iter().map(|event| event.id).collect();
         for event in &events {
-            self.reclaim_gift_wrap(event).await?;
+            if run.expired() {
+                return Ok(fetched);
+            }
+            self.reclaim_gift_wrap(event, run).await?;
         }
         for missing in due.iter().filter(|id| !fetched.contains(id)) {
+            if run.expired() {
+                break;
+            }
             let id = missing.to_hex();
             if let PushClaimState::Claimed(owner) = self.nostr_repo.claim_push_event(&id).await? {
                 self.nostr_repo.release_push_claim(&id, owner).await?;
@@ -566,21 +643,25 @@ impl Wallet {
         Ok(fetched)
     }
 
-    async fn reclaim_gift_wrap(&self, event: &nostr::event::Event) -> Result<()> {
+    async fn reclaim_gift_wrap(
+        &self,
+        event: &nostr::event::Event,
+        run: &mut SyncRun,
+    ) -> Result<()> {
         let id = event.id.to_hex();
         let PushClaimState::Claimed(owner) = self.nostr_repo.claim_push_event(&id).await? else {
             return Ok(());
         };
         match self.nostr_transport.decode_gift_wrap(event).await {
             Ok(Some(evt)) => {
-                self.reclaim_claimed(&id, owner, Some(event.created_at), evt)
-                    .await
+                let item = self
+                    .reclaim_claimed(&id, owner, Some(event.created_at), evt)
+                    .await;
+                if let Some(item) = item {
+                    run.report.push(item);
+                }
             }
-            _ => {
-                self.nostr_repo
-                    .complete_push_claim(&id, Some(event.created_at))
-                    .await?
-            }
+            _ => self.nostr_repo.complete_push_claim(&id, None).await?,
         }
         Ok(())
     }
@@ -588,7 +669,9 @@ impl Wallet {
     async fn reclaim_live_event(&self, evt: NostrWalletEvent) {
         let id = evt.event_id().to_hex();
         match self.nostr_repo.claim_push_event(&id).await {
-            Ok(PushClaimState::Claimed(owner)) => self.reclaim_claimed(&id, owner, None, evt).await,
+            Ok(PushClaimState::Claimed(owner)) => {
+                self.reclaim_claimed(&id, owner, None, evt).await;
+            }
             Ok(_) => {}
             Err(e) => tracing::error!("Could not claim event {id}: {e}"),
         }
@@ -600,7 +683,7 @@ impl Wallet {
         owner: Uuid,
         time: Option<nostr::types::Timestamp>,
         evt: NostrWalletEvent,
-    ) {
+    ) -> Option<SyncedItem> {
         let renew = || async {
             if let Err(e) = self.nostr_repo.renew_push_claim(id, owner).await {
                 tracing::error!("Could not renew push claim {id}: {e}");
@@ -612,15 +695,19 @@ impl Wallet {
             self.handle_wallet_event(evt),
         )
         .await;
-        let settled = match reclaimed {
-            Ok(()) => self.nostr_repo.complete_push_claim(id, time).await,
+        let (item, settled) = match reclaimed {
+            Ok(item) => (item, self.nostr_repo.complete_push_claim(id, time).await),
             Err(e) => {
                 tracing::warn!("Reclaim of event {id} failed, releasing its claim: {e}");
-                self.nostr_repo.release_push_claim(id, owner).await
+                (None, self.nostr_repo.release_push_claim(id, owner).await)
             }
         };
-        if let Err(e) = settled {
-            tracing::error!("Could not settle push claim {id}: {e}");
+        match settled {
+            Ok(()) => item,
+            Err(e) => {
+                tracing::error!("Could not settle push claim {id}: {e}");
+                None
+            }
         }
     }
 
@@ -1533,6 +1620,9 @@ impl Wallet {
             && let Some(entries) = &journaled
             && let Some(amount) = reclaimed_amount(entries)
         {
+            if amount != Amount::ZERO {
+                self.record_reclaim(&tx, amount).await?;
+            }
             self.finish_reclaim(entries).await?;
             return Ok(amount);
         }
@@ -1573,50 +1663,50 @@ impl Wallet {
             self.update_status(tx_id, TransactionStatus::Settled)
                 .await?;
         } else {
-            let fee = if tx.amount > amount {
-                tx.amount - amount
-            } else {
-                Amount::ZERO
-            };
-
-            // Create new, cancelled transaction
-            let reclaim_tx = Transaction {
-                id: Uuid::new_v4(),
-                mint_url: tx.mint_url.clone(),
-                direction: TransactionDirection::Incoming, // incoming, since we're getting back the funds
-                fees: TransactionFees {
-                    swap: fee,
-                    ..Default::default()
-                },
-                amount: tx.amount,
-                memo: tx.memo.clone(),
-                tstamp: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
-                unit: tx.unit,
-                payment_type: tx.payment_type,
-                status: TransactionStatus::Canceled, // canceled, since it's the reclaim tx
-                ys: tx.ys.clone(),
-                quote_id: tx.quote_id,
-                contact_node_id: tx.contact_node_id.clone(),
-                payment_request_id: tx.payment_request_id,
-                nostr_event_id: tx.nostr_event_id,
-                btc_tx_id: tx.btc_tx_id,
-                linked_txs: vec![],
-            };
-            let reclaim_txid = self.tx_repo.store_tx(reclaim_tx).await?;
-
-            // Set the initial transaction to Settled
-            self.update_status(tx_id, TransactionStatus::Settled)
-                .await?;
-
-            // Link the two transactions with reason Reclaim
-            self.link_txs(tx_id, reclaim_txid, TransactionLinkReason::Reclaim)
-                .await?;
+            self.record_reclaim(&tx, amount).await?;
         }
         if let Some(entries) = &journaled {
             self.finish_reclaim(entries).await?;
         }
 
         Ok(amount)
+    }
+
+    async fn record_reclaim(&self, tx: &Transaction, amount: Amount) -> Result<()> {
+        let fee = if tx.amount > amount {
+            tx.amount - amount
+        } else {
+            Amount::ZERO
+        };
+        let reclaim_txid = derived_tx_id(tx.id.as_bytes(), b"reclaim");
+        let reclaim_tx = Transaction {
+            id: reclaim_txid,
+            mint_url: tx.mint_url.clone(),
+            direction: TransactionDirection::Incoming, // incoming, since we're getting back the funds
+            fees: TransactionFees {
+                swap: fee,
+                ..Default::default()
+            },
+            amount: tx.amount,
+            memo: tx.memo.clone(),
+            tstamp: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
+            unit: tx.unit.clone(),
+            payment_type: tx.payment_type,
+            status: TransactionStatus::Canceled, // canceled, since it's the reclaim tx
+            ys: tx.ys.clone(),
+            quote_id: tx.quote_id,
+            contact_node_id: tx.contact_node_id.clone(),
+            payment_request_id: tx.payment_request_id,
+            nostr_event_id: tx.nostr_event_id,
+            btc_tx_id: tx.btc_tx_id,
+            linked_txs: vec![],
+        };
+        self.tx_repo.store_tx(reclaim_tx).await?;
+        self.update_status(tx.id, TransactionStatus::Settled)
+            .await?;
+        self.link_txs(tx.id, reclaim_txid, TransactionLinkReason::Reclaim)
+            .await?;
+        Ok(())
     }
 
     async fn _receive_proofs(
@@ -1637,6 +1727,17 @@ impl Wallet {
         if unit != self.debit.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
+        let tx_id = match nostr_event_id {
+            Some(event_id) => {
+                let id = derived_tx_id(event_id.as_bytes(), b"receive");
+                match self.tx_repo.load_tx(id).await {
+                    Ok(_) => return Ok(id),
+                    Err(bcr_wallet_persistence::error::Error::TransactionNotFound(_)) => id,
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            None => Uuid::new_v4(),
+        };
         let initial_amount = proofs.total_amount()?;
         let mut proofs = proofs;
 
@@ -1731,7 +1832,7 @@ impl Wallet {
             Amount::ZERO
         };
         let tx = Transaction {
-            id: Uuid::new_v4(),
+            id: tx_id,
             mint_url: to_mint_url(self.client.mint_url()),
             direction: TransactionDirection::Incoming,
             fees: TransactionFees {
@@ -2410,6 +2511,42 @@ fn reclaimed_amount(entries: &[(cashu::PublicKey, MigrationJournalEntry)]) -> Op
         MigrationJournalState::Reclaimed(amount) => Some(amount),
         _ => None,
     })
+}
+
+#[derive(Default)]
+pub struct SyncRun {
+    deadline: Option<tokio::time::Instant>,
+    report: SyncReport,
+}
+
+impl SyncRun {
+    pub fn until(deadline: tokio::time::Instant) -> Self {
+        Self {
+            deadline: Some(deadline),
+            report: SyncReport::default(),
+        }
+    }
+
+    pub fn into_report(self) -> SyncReport {
+        self.report
+    }
+
+    fn expired(&mut self) -> bool {
+        let expired = self
+            .deadline
+            .is_some_and(|deadline| tokio::time::Instant::now() >= deadline);
+        self.report.timed_out |= expired;
+        expired
+    }
+
+    async fn within<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
+        let Some(deadline) = self.deadline else {
+            return Some(work.await);
+        };
+        let out = tokio::time::timeout_at(deadline, work).await.ok();
+        self.report.timed_out |= out.is_none();
+        out
+    }
 }
 
 async fn with_renewal<T, F: Future<Output = ()>>(

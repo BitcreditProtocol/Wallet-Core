@@ -7,6 +7,7 @@ use once_cell::sync::Lazy;
 use std::{collections::HashMap, panic, path::PathBuf, str::FromStr, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 #[cfg(target_os = "android")]
 use android_logger::FilterBuilder;
@@ -90,14 +91,9 @@ pub struct WalletFfiConfig {
     pub dev_mode: bool,
 }
 
-#[frb]
-pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
-    info!("Initializing Rust Wallet FFI");
-    let parsed_path = PathBuf::from_str(&conf.db_folder_path.clone())
-        .expect("Not a valid file path for the database");
-    let log_level = conf.log_level.clone();
-    let job_interval_secs = conf.job_interval_secs;
-    let job_initial_delay_secs = conf.job_initial_delay_secs;
+fn parse_app_state_config(conf: WalletFfiConfig) -> AppStateConfig {
+    let parsed_path =
+        PathBuf::from_str(&conf.db_folder_path).expect("Not a valid file path for the database");
     let parsed_mnemonics: HashMap<String, bip39::Mnemonic> = conf
         .mnemonics
         .iter()
@@ -114,7 +110,23 @@ pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
         .into_iter()
         .map(|u| url::Url::from_str(&u).expect("esplora base URLs have to be valid URLs"))
         .collect();
-    let swap_expiry = time::Duration::minutes(conf.swap_expiry_minutes as i64);
+    AppStateConfig {
+        db_path: parsed_path,
+        mnemonics: parsed_mnemonics,
+        swap_expiry: time::Duration::minutes(conf.swap_expiry_minutes as i64),
+        esplora_base_urls: parsed_esplora_base_urls,
+        dev_mode: conf.dev_mode.into(),
+        mint_timeouts: Default::default(),
+    }
+}
+
+#[frb]
+pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
+    info!("Initializing Rust Wallet FFI");
+    let log_level = conf.log_level.clone();
+    let job_interval_secs = conf.job_interval_secs;
+    let job_initial_delay_secs = conf.job_initial_delay_secs;
+    let app_state_cfg = parse_app_state_config(conf);
 
     let mut rt = WALLET_RUNTIME.lock().await;
 
@@ -132,15 +144,6 @@ pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
         init_panic_hook();
         rt.panic_hook_initialized = true;
     }
-
-    let app_state_cfg = AppStateConfig {
-        db_path: parsed_path,
-        mnemonics: parsed_mnemonics,
-        swap_expiry,
-        esplora_base_urls: parsed_esplora_base_urls,
-        dev_mode: conf.dev_mode.into(),
-        mint_timeouts: Default::default(),
-    };
 
     let app_state = AppState::initialize(app_state_cfg)
         .await
@@ -331,6 +334,79 @@ pub async fn handle_push(req: HandlePushRequest) -> Result<(), WalletError> {
     let app_state = get_app_state().await;
     app_state.handle_push(payload).await?;
     Ok(())
+}
+
+#[frb]
+pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncResponse, WalletError> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(req.timeout_secs);
+    let rt = WALLET_RUNTIME.lock().await;
+    let report = match rt.app_state.clone() {
+        Some(app_state) => {
+            drop(rt);
+            app_state.sync_once(deadline).await
+        }
+        None => {
+            let app_state = AppState::open(parse_app_state_config(req.config)).await?;
+            let report = app_state.sync_once(deadline).await;
+            app_state.shutdown().await;
+            report
+        }
+    };
+    Ok(WalletSyncResponse {
+        transactions: report
+            .transactions
+            .into_iter()
+            .map(|(id, ptype)| SyncedTransaction {
+                id: id.to_string(),
+                ptype: PaymentType::from(ptype),
+            })
+            .collect(),
+        payment_requests: report
+            .payment_requests
+            .into_iter()
+            .map(|id| id.to_string())
+            .collect(),
+        timed_out: report.timed_out,
+    })
+}
+
+#[frb]
+pub fn decrypt_push_preview(req: DecryptPushPreviewRequest) -> PushPreviewResponse {
+    let network = bitcoin::Network::from_str(&req.network);
+    let keys: Vec<_> = Zeroizing::new(req.keys)
+        .iter()
+        .filter_map(|key| bcr_wallet_push::PushKey::from_slice(key).ok())
+        .collect();
+    let preview = match network {
+        Ok(network) => bcr_wallet_push::decrypt_push_preview(&keys, &req.gift_wrap_json, network),
+        Err(_) => bcr_wallet_push::Preview::GENERIC,
+    };
+    PushPreviewResponse {
+        title: preview.title.to_owned(),
+        body: preview.body.to_owned(),
+        specific: preview.specific,
+        kind: preview.kind.and_then(|kind| match kind {
+            bcr_wallet_push::PushKind::ContactPayment => Some(PushPreviewKind::Payment),
+            bcr_wallet_push::PushKind::ContactPaymentRequest => {
+                Some(PushPreviewKind::PaymentRequest)
+            }
+            bcr_wallet_push::PushKind::PaymentRequestAction => {
+                Some(PushPreviewKind::PaymentRequestAction)
+            }
+            bcr_wallet_push::PushKind::Cdk18 => None,
+        }),
+        amount: preview.amount,
+    }
+}
+
+/// The same key encrypts the wallet's stored proofs at rest, so never share it alongside the database file.
+#[frb]
+pub async fn wallet_nostr_secret_key(
+    req: WalletRequest,
+) -> Result<WalletNostrSecretKeyResponse, WalletError> {
+    let app_state = get_app_state().await;
+    let secret = app_state.wallet_nostr_secret_key(&req.wallet_id)?;
+    WalletNostrSecretKeyResponse::from_secret(&secret)
 }
 
 #[frb]
@@ -1336,10 +1412,28 @@ pub struct WalletRequest {
 }
 
 #[derive(Debug, Clone)]
+pub struct WalletSyncRequest {
+    pub config: WalletFfiConfig,
+    pub timeout_secs: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncedTransaction {
+    pub id: String,
+    pub ptype: PaymentType,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletSyncResponse {
+    pub transactions: Vec<SyncedTransaction>,
+    pub payment_requests: Vec<String>,
+    pub timed_out: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct HandlePushRequest {
     pub event_id: String,
     pub recipient: String,
-    pub relay_url: String,
     pub kind: String,
 }
 
@@ -1351,16 +1445,59 @@ impl HandlePushRequest {
                 WalletErrorCode::InvalidEventId,
             )
         };
+        let kind: u16 = self
+            .kind
+            .parse()
+            .map_err(|e: std::num::ParseIntError| invalid("kind", e.to_string()))?;
+        if kind != nostr::event::Kind::GiftWrap.as_u16() {
+            return Err(invalid("kind", format!("{kind} is not a gift wrap")));
+        }
         Ok(bcr_wallet_transport::push::PushPayload {
             event_id: nostr::event::EventId::parse(&self.event_id)
                 .map_err(|e| invalid("event id", e.to_string()))?,
             recipient: nostr::key::PublicKey::parse(&self.recipient)
                 .map_err(|e| invalid("recipient", e.to_string()))?,
-            relay_url: self.relay_url.clone(),
-            kind: self
-                .kind
-                .parse()
-                .map_err(|e: std::num::ParseIntError| invalid("kind", e.to_string()))?,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub struct DecryptPushPreviewRequest {
+    pub keys: Vec<Vec<u8>>,
+    pub gift_wrap_json: String,
+    pub network: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushPreviewKind {
+    Payment,
+    PaymentRequest,
+    PaymentRequestAction,
+}
+
+#[derive(Debug, Clone)]
+pub struct PushPreviewResponse {
+    pub title: String,
+    pub body: String,
+    pub specific: bool,
+    pub kind: Option<PushPreviewKind>,
+    pub amount: Option<u64>,
+}
+
+#[derive(Clone)]
+pub struct WalletNostrSecretKeyResponse {
+    pub npub: String,
+    pub secret_key: Vec<u8>,
+}
+
+impl WalletNostrSecretKeyResponse {
+    fn from_secret(secret: &bitcoin::secp256k1::SecretKey) -> Result<Self, WalletError> {
+        let bytes = secret.secret_bytes();
+        let key = nostr::key::SecretKey::from_slice(&bytes)
+            .map_err(|e| WalletError::internal(e.to_string()))?;
+        Ok(Self {
+            npub: nostr::key::Keys::new(key).public_key().to_hex(),
+            secret_key: bytes.to_vec(),
         })
     }
 }
@@ -2974,7 +3111,6 @@ mod tests {
         HandlePushRequest {
             event_id: event_id.into(),
             recipient: recipient.into(),
-            relay_url: "wss://relay.example.com".into(),
             kind: kind.into(),
         }
     }
@@ -2985,10 +3121,44 @@ mod tests {
             push_request("not-an-event-id", RECIPIENT, "1059"),
             push_request(EVENT_ID, "not-a-key", "1059"),
             push_request(EVENT_ID, RECIPIENT, "gift-wrap"),
+            push_request(EVENT_ID, RECIPIENT, "1"),
         ] {
             let err = request.payload().unwrap_err();
             assert!(matches!(err.kind, WalletErrorKind::BadRequest));
             assert!(matches!(err.code, WalletErrorCode::InvalidEventId));
         }
+    }
+
+    #[tokio::test]
+    async fn ffi_sync_once_uses_the_running_wallet_or_opens_and_releases_its_own() {
+        let dir = std::env::temp_dir().join(format!("wallet-ffi-sync-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let req = WalletSyncRequest {
+            config: WalletFfiConfig {
+                db_folder_path: dir.join("wallet.db").to_string_lossy().into_owned(),
+                log_level: "info".into(),
+                job_interval_secs: 60,
+                job_initial_delay_secs: 60,
+                mnemonics: HashMap::new(),
+                esplora_base_urls: vec!["https://esplora.example.com".into()],
+                swap_expiry_minutes: 1,
+                dev_mode: false,
+            },
+            timeout_secs: 1,
+        };
+        let running = AppState::initialize(parse_app_state_config(req.config.clone()))
+            .await
+            .unwrap();
+        WALLET_RUNTIME.lock().await.app_state = Some(Arc::new(running));
+
+        let live = wallet_sync_once(req.clone()).await;
+
+        let running = WALLET_RUNTIME.lock().await.app_state.take().unwrap();
+        Arc::into_inner(running).unwrap().shutdown().await;
+        assert!(live.is_ok());
+
+        let (first, second) = tokio::join!(wallet_sync_once(req.clone()), wallet_sync_once(req));
+        assert!(first.is_ok() && second.is_ok());
+        std::fs::remove_dir_all(dir).ok();
     }
 }

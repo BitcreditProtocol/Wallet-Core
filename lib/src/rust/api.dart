@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `device_request`, `get_app_state`, `init_logging`, `init_panic_hook`, `new`, `paid_tx_id`, `payload`, `reset_runtime`, `start_jobs`
+// These functions are ignored because they are not marked as `pub`: `device_request`, `from_secret`, `get_app_state`, `init_logging`, `init_panic_hook`, `new`, `paid_tx_id`, `parse_app_state_config`, `payload`, `reset_runtime`, `start_jobs`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PaymentRequestState`, `WalletCleanLocalDbResponse`, `WalletRuntime`, `WalletsNamesResponse`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `try_from`
 
 Future<void> initWalletFfi({required WalletFfiConfig conf}) =>
     RustLib.instance.api.crateApiInitWalletFfi(conf: conf);
@@ -29,6 +29,18 @@ Future<void> walletDelete({required WalletRequest req}) =>
 
 Future<void> handlePush({required HandlePushRequest req}) =>
     RustLib.instance.api.crateApiHandlePush(req: req);
+
+Future<WalletSyncResponse> walletSyncOnce({required WalletSyncRequest req}) =>
+    RustLib.instance.api.crateApiWalletSyncOnce(req: req);
+
+Future<PushPreviewResponse> decryptPushPreview({
+  required DecryptPushPreviewRequest req,
+}) => RustLib.instance.api.crateApiDecryptPushPreview(req: req);
+
+/// The same key encrypts the wallet's stored proofs at rest, so never share it alongside the database file.
+Future<WalletNostrSecretKeyResponse> walletNostrSecretKey({
+  required WalletRequest req,
+}) => RustLib.instance.api.crateApiWalletNostrSecretKey(req: req);
 
 Future<void> walletRegisterPushToken({required WalletPushTokenRequest req}) =>
     RustLib.instance.api.crateApiWalletRegisterPushToken(req: req);
@@ -497,6 +509,30 @@ class CreateWalletRequest {
           nostrRelays == other.nostrRelays;
 }
 
+class DecryptPushPreviewRequest {
+  final List<Uint8List> keys;
+  final String giftWrapJson;
+  final String network;
+
+  const DecryptPushPreviewRequest({
+    required this.keys,
+    required this.giftWrapJson,
+    required this.network,
+  });
+
+  @override
+  int get hashCode => keys.hashCode ^ giftWrapJson.hashCode ^ network.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DecryptPushPreviewRequest &&
+          runtimeType == other.runtimeType &&
+          keys == other.keys &&
+          giftWrapJson == other.giftWrapJson &&
+          network == other.network;
+}
+
 class DeleteContactRequest {
   final String bitcoinNetwork;
   final String contactId;
@@ -653,19 +689,16 @@ class GetContactResponse {
 class HandlePushRequest {
   final String eventId;
   final String recipient;
-  final String relayUrl;
   final String kind;
 
   const HandlePushRequest({
     required this.eventId,
     required this.recipient,
-    required this.relayUrl,
     required this.kind,
   });
 
   @override
-  int get hashCode =>
-      eventId.hashCode ^ recipient.hashCode ^ relayUrl.hashCode ^ kind.hashCode;
+  int get hashCode => eventId.hashCode ^ recipient.hashCode ^ kind.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -674,7 +707,6 @@ class HandlePushRequest {
           runtimeType == other.runtimeType &&
           eventId == other.eventId &&
           recipient == other.recipient &&
-          relayUrl == other.relayUrl &&
           kind == other.kind;
 }
 
@@ -1027,6 +1059,43 @@ enum ProtestStatus {
 
 enum PushPlatform { android, ios }
 
+enum PushPreviewKind { payment, paymentRequest, paymentRequestAction }
+
+class PushPreviewResponse {
+  final String title;
+  final String body;
+  final bool specific;
+  final PushPreviewKind? kind;
+  final BigInt? amount;
+
+  const PushPreviewResponse({
+    required this.title,
+    required this.body,
+    required this.specific,
+    this.kind,
+    this.amount,
+  });
+
+  @override
+  int get hashCode =>
+      title.hashCode ^
+      body.hashCode ^
+      specific.hashCode ^
+      kind.hashCode ^
+      amount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PushPreviewResponse &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          body == other.body &&
+          specific == other.specific &&
+          kind == other.kind &&
+          amount == other.amount;
+}
+
 class RestoreWalletResponse {
   final String walletId;
 
@@ -1094,6 +1163,24 @@ class StatusResponse {
           runtimeType == other.runtimeType &&
           appVersion == other.appVersion &&
           nostrConnected == other.nostrConnected;
+}
+
+class SyncedTransaction {
+  final String id;
+  final PaymentType ptype;
+
+  const SyncedTransaction({required this.id, required this.ptype});
+
+  @override
+  int get hashCode => id.hashCode ^ ptype.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SyncedTransaction &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          ptype == other.ptype;
 }
 
 class TimeRange {
@@ -2169,6 +2256,27 @@ class WalletNodeIdResponse {
           nodeId == other.nodeId;
 }
 
+class WalletNostrSecretKeyResponse {
+  final String npub;
+  final Uint8List secretKey;
+
+  const WalletNostrSecretKeyResponse({
+    required this.npub,
+    required this.secretKey,
+  });
+
+  @override
+  int get hashCode => npub.hashCode ^ secretKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WalletNostrSecretKeyResponse &&
+          runtimeType == other.runtimeType &&
+          npub == other.npub &&
+          secretKey == other.secretKey;
+}
+
 class WalletPayRequest {
   final String walletId;
   final String rid;
@@ -2924,6 +3032,49 @@ class WalletSubscribeToPaymentRequestsRequest {
       other is WalletSubscribeToPaymentRequestsRequest &&
           runtimeType == other.runtimeType &&
           walletId == other.walletId;
+}
+
+class WalletSyncRequest {
+  final WalletFfiConfig config;
+  final BigInt timeoutSecs;
+
+  const WalletSyncRequest({required this.config, required this.timeoutSecs});
+
+  @override
+  int get hashCode => config.hashCode ^ timeoutSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WalletSyncRequest &&
+          runtimeType == other.runtimeType &&
+          config == other.config &&
+          timeoutSecs == other.timeoutSecs;
+}
+
+class WalletSyncResponse {
+  final List<SyncedTransaction> transactions;
+  final List<String> paymentRequests;
+  final bool timedOut;
+
+  const WalletSyncResponse({
+    required this.transactions,
+    required this.paymentRequests,
+    required this.timedOut,
+  });
+
+  @override
+  int get hashCode =>
+      transactions.hashCode ^ paymentRequests.hashCode ^ timedOut.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WalletSyncResponse &&
+          runtimeType == other.runtimeType &&
+          transactions == other.transactions &&
+          paymentRequests == other.paymentRequests &&
+          timedOut == other.timedOut;
 }
 
 class WalletTransactionIdResponse {

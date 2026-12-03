@@ -334,6 +334,29 @@ impl NostrDB {
         })
     }
 
+    #[cfg(feature = "test-utils")]
+    pub async fn expire_push_claim(&self, event_id: &str) -> Result<()> {
+        let db = self.db.clone();
+        let tables = self.push_tables;
+        let id = event_id.to_owned();
+        spawn_blocking(move || {
+            let expired = Timestamp::from(
+                Timestamp::now()
+                    .as_secs()
+                    .saturating_sub(PUSH_CLAIM_LEASE_SECS),
+            );
+            Self::update_push_claim_sync(db, tables, &id, |c| {
+                let held = c.completed_at.is_none() && c.claimed_at.is_some();
+                if held {
+                    c.claimed_at = Some(expired);
+                }
+                held
+            })
+        })
+        .await??;
+        Ok(())
+    }
+
     ///////////////////////////////////////////// Push Claim
     fn update_push_claim(
         txn: &redb::WriteTransaction,

@@ -8,7 +8,6 @@ use bcr_common::{
     },
 };
 use borsh::{BorshDeserialize, BorshSerialize};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 const DEFAULT_EVENT_VERSION: &str = "1.0";
@@ -17,23 +16,7 @@ fn get_version(_event_type: &EventType) -> String {
     DEFAULT_EVENT_VERSION.into()
 }
 
-/// Append only: borsh encodes each variant by its declaration order.
-#[derive(
-    strum::VariantArray,
-    strum::Display,
-    Serialize,
-    Deserialize,
-    Debug,
-    Clone,
-    PartialEq,
-    BorshSerialize,
-    BorshDeserialize,
-)]
-pub enum EventType {
-    ContactPayment,
-    ContactPaymentRequest,
-    PaymentRequestAction,
-}
+pub use bcr_wallet_push::{EventEnvelope, EventType};
 
 #[derive(Debug, Clone, BorshSerialize)]
 pub struct Event<T: BorshSerialize> {
@@ -87,13 +70,6 @@ impl<T: BorshDeserialize + BorshSerialize> TryFrom<EventEnvelope> for Event<T> {
             data,
         })
     }
-}
-
-#[derive(BorshSerialize, BorshDeserialize, Debug, Clone)]
-pub struct EventEnvelope {
-    pub event_type: EventType,
-    pub version: String,
-    pub data: Vec<u8>,
 }
 
 #[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
