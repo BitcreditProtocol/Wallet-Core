@@ -3064,16 +3064,21 @@ class WalletSyncResponse {
   final List<SyncedTransaction> transactions;
   final List<String> paymentRequests;
   final bool timedOut;
+  final List<String> failedWallets;
 
   const WalletSyncResponse({
     required this.transactions,
     required this.paymentRequests,
     required this.timedOut,
+    required this.failedWallets,
   });
 
   @override
   int get hashCode =>
-      transactions.hashCode ^ paymentRequests.hashCode ^ timedOut.hashCode;
+      transactions.hashCode ^
+      paymentRequests.hashCode ^
+      timedOut.hashCode ^
+      failedWallets.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -3082,7 +3087,8 @@ class WalletSyncResponse {
           runtimeType == other.runtimeType &&
           transactions == other.transactions &&
           paymentRequests == other.paymentRequests &&
-          timedOut == other.timedOut;
+          timedOut == other.timedOut &&
+          failedWallets == other.failedWallets;
 }
 
 class WalletTransactionIdResponse {

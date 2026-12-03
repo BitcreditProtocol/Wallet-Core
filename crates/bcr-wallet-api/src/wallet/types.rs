@@ -78,9 +78,18 @@ pub struct SyncReport {
     pub transactions: Vec<(Uuid, bcr_wallet_core::types::PaymentType)>,
     pub payment_requests: Vec<Uuid>,
     pub timed_out: bool,
+    pub failed_wallets: Vec<String>,
 }
 
 impl SyncReport {
+    pub fn merge(mut self, other: Self) -> Self {
+        self.transactions.extend(other.transactions);
+        self.payment_requests.extend(other.payment_requests);
+        self.timed_out |= other.timed_out;
+        self.failed_wallets.extend(other.failed_wallets);
+        self
+    }
+
     pub fn push(&mut self, item: SyncedItem) {
         match item {
             SyncedItem::Transaction { id, payment_type } => {

@@ -239,6 +239,20 @@ fn reclaimable_tx(amount: Amount) -> Transaction {
     }
 }
 
+fn only_stored(
+    tx: Transaction,
+) -> impl Fn(Uuid) -> std::result::Result<Transaction, bcr_wallet_persistence::error::Error> {
+    move |id| {
+        if id == tx.id {
+            Ok(tx.clone())
+        } else {
+            Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+                id,
+            ))
+        }
+    }
+}
+
 fn tx_with(
     n: u64,
     timestamp: u64,
@@ -1149,8 +1163,8 @@ async fn test_reclaim_tx_sets_settled_if_nothing_reclaimed() {
 async fn test_reclaim_tx_creates_second_linked_tx() {
     let mut ctx = wallet_ctx();
     ctx.journal.expect_load().returning(|| Ok(HashMap::new()));
-    let tx_id = Uuid::new_v4();
     let tx = reclaimable_tx(Amount::from(10));
+    let tx_id = tx.id;
 
     ctx.client
         .expect_get_mint_keysets()
@@ -1164,8 +1178,8 @@ async fn test_reclaim_tx_creates_second_linked_tx() {
 
     ctx.tx_repo
         .expect_load_tx()
-        .times(2)
-        .returning(move |_| Ok(tx.clone()));
+        .times(3)
+        .returning(only_stored(tx));
 
     // store new tx
     ctx.tx_repo
@@ -2297,7 +2311,7 @@ async fn test_receive_proofs_stores_incoming_tx_for_wallet_mint() {
     ctx.debit.expect_receive_proofs().times(1).returning(
         move |_client, _infos, proofs, _swap_config| {
             assert!(proofs.is_empty());
-            Ok((Amount::ZERO, ys.clone()))
+            Ok((Amount::ZERO, ys.clone(), None))
         },
     );
 
@@ -2454,7 +2468,7 @@ async fn test_start_nostr_event_listener_contact_payment() {
     ctx.debit.expect_receive_proofs().times(1).returning(
         move |_client, _infos, proofs, _swap_config| {
             assert_eq!(proofs.len(), 3);
-            Ok((Amount::from(42), ys.clone()))
+            Ok((Amount::from(42), ys.clone(), None))
         },
     );
     ctx.tx_repo.expect_load_tx().returning(|id| {
@@ -2563,7 +2577,7 @@ async fn listener_pays_request(
         .expect_receive_proofs()
         .returning(move |_, _, _, _| {
             receives_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok((Amount::ZERO, vec![test_cashu_pubkey(10)]))
+            Ok((Amount::ZERO, vec![test_cashu_pubkey(10)], None))
         });
     ctx.tx_repo.expect_load_tx().returning(|id| {
         Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
@@ -3299,7 +3313,7 @@ async fn test_receive_token_v4_same_mint_success() {
             assert!(keysets_info.contains_key(&info.id));
             assert_eq!(received_proofs.len(), 2);
             assert_eq!(received_proofs.total_amount().unwrap(), Amount::from(24));
-            Ok((Amount::from(24), expected_ys))
+            Ok((Amount::from(24), expected_ys, None))
         },
     );
     ctx.tx_repo
@@ -3368,7 +3382,7 @@ async fn test_receive_token_v5_same_mint_success() {
             assert!(keysets_info.contains_key(&info.id));
             assert_eq!(received_proofs.len(), 2);
             assert_eq!(received_proofs.total_amount().unwrap(), Amount::from(24));
-            Ok((Amount::from(24), expected_ys))
+            Ok((Amount::from(24), expected_ys, None))
         },
     );
     ctx.tx_repo
@@ -4229,7 +4243,7 @@ async fn test_reclaim_foreign_mint_proofs_success() {
             assert_eq!(received_proofs.len(), 2);
             assert_eq!(received_proofs.total_amount().unwrap(), Amount::from(24),);
 
-            Ok((Amount::from(24), received_ys))
+            Ok((Amount::from(24), received_ys, None))
         },
     );
 
@@ -4347,7 +4361,7 @@ async fn reclaim_foreign_mint_proofs_drops_spent() {
             assert_eq!(received_proofs.len(), 2);
             assert_eq!(received_proofs.total_amount().unwrap(), Amount::from(20));
 
-            Ok((Amount::from(20), received_ys))
+            Ok((Amount::from(20), received_ys, None))
         },
     );
 
@@ -4435,7 +4449,7 @@ async fn reclaim_rejecting(rejected: &'static [u64]) -> (Amount, Vec<Vec<cashu::
                     ),
                 ));
             }
-            Ok((proofs[0].amount, vec![proofs[0].y().unwrap()]))
+            Ok((proofs[0].amount, vec![proofs[0].y().unwrap()], None))
         });
     let deleted = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = deleted.clone();
@@ -5449,7 +5463,7 @@ fn migration_pocket(
             }
             let amount = proofs.total_amount().unwrap();
             r.lock().unwrap().extend(proofs);
-            Ok((amount, vec![]))
+            Ok((amount, vec![], None))
         });
     let (l, r) = (lost.clone(), received.clone());
     pocket.expect_restore_local_proofs().returning(move |_, _| {
@@ -5814,6 +5828,7 @@ async fn receive_through_online_exchange(store_succeeds: bool) -> Result<Uuid> {
                 Ok((
                     Amount::from(8),
                     proofs.iter().map(|p| p.y().unwrap()).collect(),
+                    None,
                 ))
             } else {
                 Err(Error::Swap("store failed".into()))
@@ -5971,7 +5986,7 @@ async fn reclaim_tx_reclaims_a_held_payment_at_the_substitute() {
     tx.ys = vec![t.y(1)];
     let tx_id = tx.id;
     let mut tx_repo = MockTransactionRepository::new();
-    tx_repo.expect_load_tx().returning(move |_| Ok(tx.clone()));
+    tx_repo.expect_load_tx().returning(only_stored(tx));
     tx_repo.expect_store_tx().times(1).returning(|tx| Ok(tx.id));
     tx_repo
         .expect_update_status()
@@ -6197,7 +6212,7 @@ fn receiving_pocket(
             let amount = proofs.total_amount().unwrap();
             held.fetch_add(u64::from(amount), std::sync::atomic::Ordering::SeqCst);
             received.send(amount).unwrap();
-            Ok((amount, vec![]))
+            Ok((amount, vec![], None))
         });
     pocket.expect_balance().returning(move |_| {
         Ok(crate::pocket::PocketBalance {
@@ -6772,7 +6787,7 @@ fn events_receive_ctx() -> MockWalletCtx {
     ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     ctx.debit
         .expect_receive_proofs()
-        .returning(|_, _, _, _| Ok((Amount::ZERO, vec![test_cashu_pubkey(10)])));
+        .returning(|_, _, _, _| Ok((Amount::ZERO, vec![test_cashu_pubkey(10)], None)));
     ctx
 }
 
@@ -7684,6 +7699,168 @@ async fn sync_failing_wallet_keeps_other_wallets_items() {
 
     assert_eq!(report.payment_requests, vec![stored.try_recv().unwrap()]);
     assert!(!report.timed_out);
+    assert_eq!(report.failed_wallets, vec!["w-1".to_owned()]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sync_reaches_the_wallet_behind_a_stalled_one() {
+    let mut stalled = wallet_ctx();
+    stalled.stall_catch_up = true;
+    stalled
+        .nostr_repo
+        .expect_due_push_retries()
+        .returning(|| Ok(vec![]));
+    stalled
+        .nostr_repo
+        .expect_current_offset()
+        .returning(|| Ok(nostr::types::Timestamp::zero()));
+    let (healthy, mut stored) = one_event_wallet().await;
+    let (app, _) = app_with_wallets(vec![wallet(stalled).await, healthy]).await;
+
+    let report = app.sync_once(deadline_in(1000)).await;
+
+    assert_eq!(report.payment_requests, vec![stored.try_recv().unwrap()]);
+    assert!(report.timed_out);
+    assert!(report.failed_wallets.is_empty());
+}
+
+#[tokio::test]
+async fn sync_catches_up_from_the_offset_its_retries_have_not_advanced() {
+    let mut ctx = wallet_ctx();
+    let retried = gift_wrap();
+    let due = retried.id;
+    let before =
+        nostr::types::Timestamp::from_secs(retried.created_at.as_secs() - 4 * CATCH_UP_WINDOW_SECS);
+    let offset = Arc::new(std::sync::Mutex::new(before));
+    ctx.nostr_repo
+        .expect_due_push_retries()
+        .returning(move || Ok(vec![due.to_hex()]));
+    ctx.nostr_transport
+        .expect_fetch_gift_wraps()
+        .returning(move |_| Ok(vec![retried.clone()]));
+    expect_claims_once_per_event(&mut ctx);
+    expect_decoded_requests(&mut ctx, vec![(due, Uuid::new_v4())]);
+    let advanced = offset.clone();
+    ctx.nostr_repo
+        .expect_complete_push_claim()
+        .returning(move |_, at| {
+            *advanced.lock().unwrap() = at.unwrap();
+            Ok(())
+        });
+    let _stored = record_stored_payment_requests(&mut ctx);
+    ctx.nostr_repo
+        .expect_current_offset()
+        .returning(move || Ok(*offset.lock().unwrap()));
+    ctx.nostr_transport
+        .expect_fetch_gift_wraps_since()
+        .withf(move |since| *since == catch_up_since(before))
+        .times(1)
+        .returning(|_| Ok(vec![]));
+    let (app, _) = app_with_wallet(wallet(ctx).await).await;
+
+    let report = app.sync_once(deadline_in(5000)).await;
+
+    assert!(report.failed_wallets.is_empty());
+}
+
+#[tokio::test]
+async fn receive_keeps_its_swap_commitment_until_the_transaction_is_stored() {
+    let mut ctx = wallet_ctx();
+    let commitment = secp256k1::schnorr::Signature::from_slice(&[7u8; 64]).unwrap();
+    let event = gift_wrap().id;
+    let mint = url::Url::from_str("https://mint.example").unwrap();
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
+    ctx.client
+        .expect_get_mint_keysets()
+        .returning(|| Ok(vec![]));
+    ctx.client.expect_mint_url().return_const(mint.clone());
+    ctx.debit
+        .expect_receive_proofs()
+        .times(2)
+        .returning(move |_, _, _, _| Ok((Amount::from(8), vec![], Some(commitment))));
+    ctx.tx_repo.expect_load_tx().returning(|id| {
+        Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+            id,
+        ))
+    });
+    let mut seq = mockall::Sequence::new();
+    ctx.tx_repo
+        .expect_store_tx()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(|_| {
+            Err(bcr_wallet_persistence::error::Error::BorshSerialization(
+                "boom".into(),
+            ))
+        });
+    ctx.tx_repo
+        .expect_store_tx()
+        .times(1)
+        .in_sequence(&mut seq)
+        .returning(|tx| Ok(tx.id));
+    ctx.debit
+        .expect_delete_swap_commitment()
+        .with(mockall::predicate::eq(commitment))
+        .times(1)
+        .in_sequence(&mut seq)
+        .return_const(());
+    let (_info, _keyset, proofs) = test_keyset_and_proofs(&[Amount::from(8)]);
+    let wlt = wallet(ctx).await;
+    let receive = || async {
+        wlt.read()
+            .await
+            .receive_proofs(
+                proofs.clone(),
+                CurrencyUnit::Sat,
+                mint.clone(),
+                0,
+                None,
+                PaymentType::Contact,
+                TransactionStatus::Settled,
+                None,
+                None,
+                Some(event),
+            )
+            .await
+    };
+
+    assert!(receive().await.is_err());
+    assert_eq!(
+        receive().await.unwrap(),
+        derived_tx_id(event.as_bytes(), b"receive")
+    );
+}
+
+#[tokio::test]
+async fn repeated_reclaim_keeps_the_stored_reclaim_transaction() {
+    let mut ctx = wallet_ctx();
+    let tx = reclaimable_tx(Amount::from(4));
+    let reclaim_id = derived_tx_id(tx.id.as_bytes(), b"reclaim");
+    let stored = Transaction {
+        id: reclaim_id,
+        memo: Some("edited".to_owned()),
+        ..tx.clone()
+    };
+    ctx.tx_repo
+        .expect_load_tx()
+        .with(mockall::predicate::eq(reclaim_id))
+        .returning(move |_| Ok(stored.clone()));
+    ctx.tx_repo.expect_store_tx().never();
+    ctx.tx_repo
+        .expect_update_status()
+        .times(1)
+        .returning(|_, status| Ok(Some(status)));
+    ctx.tx_repo
+        .expect_link_txs()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+    let wlt = wallet(ctx).await;
+
+    wlt.read()
+        .await
+        .record_reclaim(&tx, Amount::from(4))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

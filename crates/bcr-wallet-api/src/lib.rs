@@ -1140,14 +1140,24 @@ impl AppState {
 
     pub async fn sync_once(&self, deadline: tokio::time::Instant) -> SyncReport {
         tracing::debug!("sync_once()");
-        let mut run = wallet::SyncRun::until(deadline);
-        for wallet_id in self.get_purse().ids().await {
-            match self.held_wallet(&wallet_id).await {
+        let sync = |wallet_id: String| async move {
+            let mut run = wallet::SyncRun::until(deadline);
+            let synced = match self.held_wallet(&wallet_id).await {
                 Ok(wallet) => wallet.read().await.sync_once(&mut run).await,
-                Err(e) => tracing::warn!("Could not sync wallet {wallet_id}: {e}"),
+                Err(e) => Err(e),
+            };
+            let mut report = run.into_report();
+            if let Err(e) = synced {
+                tracing::warn!("Could not sync wallet {wallet_id}: {e}");
+                report.failed_wallets.push(wallet_id);
             }
-        }
-        run.into_report()
+            report
+        };
+        let wallet_ids = self.get_purse().ids().await;
+        futures::future::join_all(wallet_ids.into_iter().map(sync))
+            .await
+            .into_iter()
+            .fold(SyncReport::default(), SyncReport::merge)
     }
 
     pub async fn shutdown(self) {

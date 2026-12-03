@@ -86,6 +86,10 @@ fn is_mint_url(url: &str) -> bool {
         .is_some_and(|(_, rest)| !rest.is_empty())
 }
 
+fn sat(r: &mut Reader) -> Option<()> {
+    r.string()?.eq_ignore_ascii_case("sat").then_some(())
+}
+
 fn is_secret_key_hex(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -133,7 +137,7 @@ fn contact_payment(r: &mut Reader) -> Option<(ClaimedSender, Amount)> {
     })?;
     r.option(Reader::string)?;
     mint_url(r)?;
-    r.string()?;
+    sat(r)?;
     r.take(8)?;
     Some((sender, total))
 }
@@ -144,7 +148,7 @@ fn contact_payment_request(r: &mut Reader) -> Option<(ClaimedSender, Amount)> {
     r.option(Reader::string)?;
     mint_url(r)?;
     let amount = r.u64()?;
-    r.string()?;
+    sat(r)?;
     r.option(|r| r.take(8))?;
     r.take(8)?;
     Some((sender, Some(amount)))
@@ -262,6 +266,20 @@ mod tests {
             let mut padded = data.clone();
             padded.push(0);
             assert!(read(kind, &padded).is_none());
+        }
+    }
+
+    #[test]
+    fn amounts_in_another_unit_are_rejected() {
+        let id = node_id_text('t', KEY);
+        for (kind, mut data) in [
+            (PushKind::ContactPayment, payment(&id, 2)),
+            (PushKind::ContactPaymentRequest, request(&id)),
+        ] {
+            assert!(read(kind, &data).is_some());
+            let at = data.windows(3).rposition(|w| w == b"sat").unwrap();
+            data[at..at + 3].copy_from_slice(b"usd");
+            assert!(read(kind, &data).is_none());
         }
     }
 

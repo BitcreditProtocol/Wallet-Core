@@ -222,6 +222,14 @@ impl Wallet {
         Ok(tx_id)
     }
 
+    async fn has_tx(&self, tx_id: Uuid) -> Result<bool> {
+        match self.tx_repo.load_tx(tx_id).await {
+            Ok(_) => Ok(true),
+            Err(bcr_wallet_persistence::error::Error::TransactionNotFound(_)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     async fn update_status(&self, tx_id: Uuid, status: TransactionStatus) -> Result<bool> {
         let changed = self.tx_repo.update_status(tx_id, status).await? != Some(status);
         if changed {
@@ -545,6 +553,7 @@ impl Wallet {
     pub async fn handle_push(&self, event_id: EventId) -> Result<()> {
         let id = event_id.to_hex();
         self.nostr_repo.record_push_receipt(&id).await?;
+        let since = catch_up_since(self.nostr_repo.current_offset().await?);
         let mut run = SyncRun::default();
         let named = self
             .reclaim_due(Some(event_id), &mut run)
@@ -553,7 +562,7 @@ impl Wallet {
                 tracing::warn!("Could not reclaim pushed event {id}, catching up: {e}");
                 Vec::new()
             });
-        let missed = self.catch_up(&mut run).await?;
+        let missed = self.catch_up(since, &mut run).await?;
         if !named.contains(&event_id) && !missed.contains(&event_id) {
             let claim = self.nostr_repo.push_claim(&id).await?;
             if !claim.is_some_and(|c| c.completed_at.is_some()) {
@@ -572,22 +581,22 @@ impl Wallet {
         self.nostr_transport.shutdown().await;
     }
 
-    pub async fn sync_once(&self, run: &mut SyncRun) {
-        if let Err(e) = self.reclaim_due(None, run).await {
-            tracing::warn!("Could not reclaim due push events: {e}");
-        }
-        if let Err(e) = self.catch_up(run).await {
-            tracing::warn!("Could not catch up on Nostr events: {e}");
-        }
+    pub async fn sync_once(&self, run: &mut SyncRun) -> Result<()> {
+        let since = catch_up_since(self.nostr_repo.current_offset().await?);
+        let due = self.reclaim_due(None, run).await;
+        self.catch_up(since, run).await?;
+        due.map(drop)
     }
 
     pub async fn retry_push_reclaims(&self) -> Result<usize> {
         Ok(self.reclaim_due(None, &mut SyncRun::default()).await?.len())
     }
 
-    async fn catch_up(&self, run: &mut SyncRun) -> Result<Vec<EventId>> {
-        let offset = self.nostr_repo.current_offset().await?;
-        let since = catch_up_since(offset);
+    async fn catch_up(
+        &self,
+        since: nostr::types::Timestamp,
+        run: &mut SyncRun,
+    ) -> Result<Vec<EventId>> {
         let Some(missed) = run
             .within(self.nostr_transport.fetch_gift_wraps_since(since))
             .await
@@ -800,7 +809,12 @@ impl Wallet {
             .receive_proofs(substitute.clone(), keysets_info, proofs, swap_config)
             .await
         {
-            Ok((amount, _)) => return Ok(amount),
+            Ok((amount, _, commitment)) => {
+                if let Some(commitment) = commitment {
+                    debit.delete_swap_commitment(commitment).await;
+                }
+                return Ok(amount);
+            }
             Err(e) => e,
         };
         tracing::error!("Could not swap exchanged proofs at substitute: {e}");
@@ -1676,29 +1690,31 @@ impl Wallet {
             Amount::ZERO
         };
         let reclaim_txid = derived_tx_id(tx.id.as_bytes(), b"reclaim");
-        let reclaim_tx = Transaction {
-            id: reclaim_txid,
-            mint_url: tx.mint_url.clone(),
-            direction: TransactionDirection::Incoming, // incoming, since we're getting back the funds
-            fees: TransactionFees {
-                swap: fee,
-                ..Default::default()
-            },
-            amount: tx.amount,
-            memo: tx.memo.clone(),
-            tstamp: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
-            unit: tx.unit.clone(),
-            payment_type: tx.payment_type,
-            status: TransactionStatus::Canceled, // canceled, since it's the reclaim tx
-            ys: tx.ys.clone(),
-            quote_id: tx.quote_id,
-            contact_node_id: tx.contact_node_id.clone(),
-            payment_request_id: tx.payment_request_id,
-            nostr_event_id: tx.nostr_event_id,
-            btc_tx_id: tx.btc_tx_id,
-            linked_txs: vec![],
-        };
-        self.tx_repo.store_tx(reclaim_tx).await?;
+        if !self.has_tx(reclaim_txid).await? {
+            let reclaim_tx = Transaction {
+                id: reclaim_txid,
+                mint_url: tx.mint_url.clone(),
+                direction: TransactionDirection::Incoming, // incoming, since we're getting back the funds
+                fees: TransactionFees {
+                    swap: fee,
+                    ..Default::default()
+                },
+                amount: tx.amount,
+                memo: tx.memo.clone(),
+                tstamp: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
+                unit: tx.unit.clone(),
+                payment_type: tx.payment_type,
+                status: TransactionStatus::Canceled, // canceled, since it's the reclaim tx
+                ys: tx.ys.clone(),
+                quote_id: tx.quote_id,
+                contact_node_id: tx.contact_node_id.clone(),
+                payment_request_id: tx.payment_request_id,
+                nostr_event_id: tx.nostr_event_id,
+                btc_tx_id: tx.btc_tx_id,
+                linked_txs: vec![],
+            };
+            self.tx_repo.store_tx(reclaim_tx).await?;
+        }
         self.update_status(tx.id, TransactionStatus::Settled)
             .await?;
         self.link_txs(tx.id, reclaim_txid, TransactionLinkReason::Reclaim)
@@ -1727,11 +1743,10 @@ impl Wallet {
         let tx_id = match nostr_event_id {
             Some(event_id) => {
                 let id = derived_tx_id(event_id.as_bytes(), b"receive");
-                match self.tx_repo.load_tx(id).await {
-                    Ok(_) => return Ok(id),
-                    Err(bcr_wallet_persistence::error::Error::TransactionNotFound(_)) => id,
-                    Err(e) => return Err(e.into()),
+                if self.has_tx(id).await? {
+                    return Ok(id);
                 }
+                id
             }
             None => Uuid::new_v4(),
         };
@@ -1809,7 +1824,7 @@ impl Wallet {
             local_alpha_keysets_info
         };
 
-        let (stored_amount, ys) = self
+        let (stored_amount, ys, commitment) = self
             .debit
             .receive_proofs(
                 self.client.clone(),
@@ -1851,6 +1866,9 @@ impl Wallet {
             linked_txs: vec![],
         };
         let txid = self.store_tx(tx).await?;
+        if let Some(commitment) = commitment {
+            self.debit.delete_swap_commitment(commitment).await;
+        }
         Ok(txid)
     }
 
