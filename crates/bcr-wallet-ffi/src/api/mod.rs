@@ -404,8 +404,12 @@ pub fn decrypt_push_preview(req: DecryptPushPreviewRequest) -> PushPreviewRespon
 pub async fn nostr_secret_key_for_mnemonic(
     req: NostrSecretKeyForMnemonicRequest,
 ) -> Result<NostrSecretKeyForMnemonicResponse, WalletError> {
-    let parsed_mnemonic =
-        bip39::Mnemonic::from_str(&req.mnemonic).expect("Not a valid bip39 mnemonic");
+    let parsed_mnemonic = bip39::Mnemonic::from_str(&req.mnemonic).map_err(|_| {
+        WalletError::bad_request(
+            "Not a valid bip39 mnemonic".to_owned(),
+            WalletErrorCode::InvalidMnemonic,
+        )
+    })?;
     let keypair = bcr_wallet_core::util::keypair_from_mnemonic(&parsed_mnemonic);
     Ok(NostrSecretKeyForMnemonicResponse {
         npub: keypair.x_only_public_key().0.to_string(),
@@ -3143,6 +3147,18 @@ mod tests {
             npub,
             bcr_common::core::NodeId::new(keypair.public_key(), network).npub()
         );
+    }
+
+    #[tokio::test]
+    async fn nostr_secret_key_for_an_invalid_mnemonic_is_a_bad_request() {
+        let err = nostr_secret_key_for_mnemonic(NostrSecretKeyForMnemonicRequest {
+            mnemonic: "not a mnemonic".to_owned(),
+        })
+        .await
+        .err()
+        .unwrap();
+        assert!(matches!(err.kind, WalletErrorKind::BadRequest));
+        assert!(matches!(err.code, WalletErrorCode::InvalidMnemonic));
     }
 
     #[tokio::test]
