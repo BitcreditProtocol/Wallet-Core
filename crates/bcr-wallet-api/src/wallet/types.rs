@@ -61,3 +61,32 @@ pub struct WalletInfo {
     pub default_mint_url: url::Url,
     pub nostr_relays: Vec<RelayUrl>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncedItem {
+    Transaction {
+        id: Uuid,
+        payment_type: bcr_wallet_core::types::PaymentType,
+    },
+    PaymentRequest {
+        id: Uuid,
+    },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncReport {
+    pub transactions: Vec<(Uuid, bcr_wallet_core::types::PaymentType)>,
+    pub payment_requests: Vec<Uuid>,
+    pub timed_out: bool,
+}
+
+impl SyncReport {
+    pub fn push(&mut self, item: SyncedItem) {
+        match item {
+            SyncedItem::Transaction { id, payment_type } => {
+                self.transactions.push((id, payment_type))
+            }
+            SyncedItem::PaymentRequest { id } => self.payment_requests.push(id),
+        }
+    }
+}

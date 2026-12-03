@@ -161,6 +161,24 @@ executable runs it only if that executable's package depends on `wallet_ffi`
 published, so on those hosts the hook needs rustup and compiles the Rust
 library, which takes minutes the first time.
 
+### iOS push preview
+
+The `bcr_wallet_push` pod (`ios/bcr_wallet_push.podspec`) is for the notification service
+extension (about 24 MB memory limit). Its build phase runs `ios/build_preview.sh ios`, which
+builds `bcr-wallet-push` alone for the SDK being built into
+`target/ios-preview/<sdk>/libbcr_wallet_push.a`; the committed header
+`ios/push/bcr_wallet_push.h` declares its only exports, `bcr_push_preview` and
+`bcr_push_preview_free`. The preview is JSON with `title`, `body`, `specific`, `kind` and
+`amount`; `kind` and `amount` are null unless the event is verified. `ios/build_preview.sh --host` builds the host static library, checks
+its exported symbols and checks that a call stays under 24576 KB RSS.
+
+Keychain: the app stores the Nostr secret keys, and only those, in a keychain
+shared access group readable by the extension, with accessibility
+`kSecAttrAccessibleAfterFirstUnlock`. The extension shows a generic alert until
+the app adds one. The exported Nostr key also encrypts the wallet's stored
+proofs, so the extension must never get the database file: with the key and the
+file together, the bearer e-cash can be read and spent.
+
 Then, in `main.dart`:
 
 ```dart

@@ -27,7 +27,10 @@ use bcr_wallet_persistence::{
     MockPaymentRequestStoreApi, MockTransactionRepository,
     test_utils::tests::{test_other_pub_key, test_pub_key, zero_seed},
 };
-use bcr_wallet_transport::{NostrEventChannel, error::Error as TransportError};
+use bcr_wallet_transport::{
+    NostrEventChannel, TransportApi,
+    error::{Error as TransportError, Result as TransportResult},
+};
 use bitcoin::base64::{Engine, engine::general_purpose::STANDARD};
 use secp256k1::SECP256K1;
 use std::str::FromStr;
@@ -117,6 +120,7 @@ struct MockWalletCtx {
     pub nostr_event_channel: NostrEventChannel,
     pub nostr_consumer: MockConsumer,
     pub events: crate::events::EventBus,
+    pub stall_catch_up: bool,
 }
 
 fn wallet_ctx() -> MockWalletCtx {
@@ -133,6 +137,7 @@ fn wallet_ctx() -> MockWalletCtx {
         nostr_event_channel: NostrEventChannel::new(),
         nostr_consumer: MockConsumer::new(),
         events: Default::default(),
+        stall_catch_up: false,
     }
 }
 
@@ -154,6 +159,11 @@ async fn wallet_with_debit(
     ctx.nostr_repo
         .expect_release_push_claim()
         .returning(|_, _| Ok(()));
+    let transport: Arc<dyn TransportApi> = if ctx.stall_catch_up {
+        Arc::new(StallCatchUp(ctx.nostr_transport))
+    } else {
+        Arc::new(ctx.nostr_transport)
+    };
     let arc_client: Arc<dyn ClowderMintConnector> = Arc::new(ctx.client);
     let mut beta_mock = crate::external::mint::MockClowderMintConnector::new();
     beta_mock.expect_get_alpha_status().returning(|_| {
@@ -186,7 +196,7 @@ async fn wallet_with_debit(
         beta_clients,
         Arc::new(|url| Arc::new(HttpClientExt::new(url, Default::default()))),
         time::Duration::seconds(60),
-        Arc::new(ctx.nostr_transport),
+        transport,
         ctx.nostr_event_channel,
         Arc::new(ctx.nostr_repo),
         Arc::new(ctx.nostr_consumer),
@@ -2447,6 +2457,11 @@ async fn test_start_nostr_event_listener_contact_payment() {
             Ok((Amount::from(42), ys.clone()))
         },
     );
+    ctx.tx_repo.expect_load_tx().returning(|id| {
+        Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+            id,
+        ))
+    });
     ctx.tx_repo
         .expect_store_tx()
         .times(1)
@@ -2550,6 +2565,11 @@ async fn listener_pays_request(
             receives_cb.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok((Amount::ZERO, vec![test_cashu_pubkey(10)]))
         });
+    ctx.tx_repo.expect_load_tx().returning(|id| {
+        Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+            id,
+        ))
+    });
     ctx.tx_repo
         .expect_store_tx()
         .returning(|_| Ok(Uuid::new_v4()));
@@ -5139,6 +5159,14 @@ impl MigrationCtx {
                 CurrencyUnit::Sat,
             ),
         );
+        Self::seeded(pdb, unspent, held).await
+    }
+
+    async fn seeded(
+        pdb: Arc<bcr_wallet_persistence::redb::pocket::PocketDB>,
+        unspent: &[u64],
+        held: &[u64],
+    ) -> Self {
         let (_, alpha_keyset) = core_tests::generate_random_ecash_keyset();
         let amounts: Vec<_> = unspent
             .iter()
@@ -5316,18 +5344,24 @@ impl MigrationCtx {
                 },
             )
         });
-        let state = if landed {
-            cashu::State::Spent
-        } else {
-            cashu::State::Unspent
-        };
+        let swapped = self.received.clone();
         substitute.expect_post_check_state().returning(move |req| {
+            let swapped: HashSet<cashu::PublicKey> = swapped
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|p| p.y().ok())
+                .collect();
             Ok(req
                 .ys
                 .into_iter()
                 .map(|y| cashu::ProofState {
                     y,
-                    state,
+                    state: if landed || swapped.contains(&y) {
+                        cashu::State::Spent
+                    } else {
+                        cashu::State::Unspent
+                    },
                     witness: None,
                 })
                 .collect())
@@ -6344,6 +6378,11 @@ impl SwapFixture {
             Ok(id)
         });
         ctx.tx_repo.expect_list_txs().returning(|| Ok(vec![]));
+        ctx.tx_repo.expect_load_tx().returning(|id| {
+            Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+                id,
+            ))
+        });
         ctx.tx_repo.expect_delete_repo().returning(|| Ok(()));
         ctx.nostr_repo.expect_delete_repo().returning(|| Ok(()));
         ctx.contact_repo.expect_delete_repo().returning(|| Ok(()));
@@ -6638,6 +6677,11 @@ impl RealProofs {
 
         let mut ctx = wallet_ctx();
         ctx.tx_repo.expect_list_txs().returning(|| Ok(vec![]));
+        ctx.tx_repo.expect_load_tx().returning(|id| {
+            Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+                id,
+            ))
+        });
         ctx.client
             .expect_mint_url()
             .return_const(url::Url::from_str("https://rabid.example").unwrap());
@@ -7146,6 +7190,16 @@ async fn handle_push_releases_the_claim_of_its_owner_when_reclaim_fails() {
     wlt.read().await.handle_push(pushed.id).await.unwrap();
 }
 
+#[test]
+fn catch_up_since_never_starts_after_now() {
+    let future = nostr::types::Timestamp::now() + 30 * 24 * 60 * 60;
+    assert!(catch_up_since(future) <= nostr::types::Timestamp::now());
+    assert_eq!(
+        catch_up_since(nostr::types::Timestamp::from_secs(CATCH_UP_WINDOW_SECS + 5)).as_secs(),
+        5
+    );
+}
+
 #[tokio::test]
 async fn handle_push_completes_a_gift_wrap_it_cannot_decode() {
     let mut ctx = wallet_ctx();
@@ -7160,6 +7214,7 @@ async fn handle_push_completes_a_gift_wrap_it_cannot_decode() {
         .returning(|_| Err(TransportError::Network("not for this key".into())));
     ctx.nostr_repo
         .expect_complete_push_claim()
+        .withf(|_, time| time.is_none())
         .times(1)
         .returning(|_, _| Ok(()));
     ctx.nostr_repo.expect_release_push_claim().never();
@@ -7363,9 +7418,21 @@ async fn handle_push_reaches_every_wallet_of_the_recipient() {
         expect_decoded_requests(&mut ctx, vec![]);
         wallets.insert(id.to_owned(), wallet(ctx).await);
     }
-    let recipient = wallets["w-1"].read().await.node_id().npub();
+    let node_id = wallets["w-1"].read().await.node_id();
+    let recipient = node_id.npub();
+    let mut repo = bcr_wallet_persistence::MockPurseRepository::new();
+    repo.expect_list_ids()
+        .returning(|| Ok(vec!["w-1".to_owned(), "w-2".to_owned()]));
+    repo.expect_load().returning(move |id| {
+        Ok(bcr_wallet_core::types::WalletConfig {
+            wallet_id: id.to_owned(),
+            network: node_id.network(),
+            pub_key: node_id.pub_key(),
+            ..crate::purse::tests::wlt_cfg()
+        })
+    });
     let app = crate::tests::app_state_of(Arc::new(crate::purse::Purse {
-        repo: Box::new(bcr_wallet_persistence::MockPurseRepository::new()),
+        repo: Box::new(repo),
         contact_repos: HashMap::new(),
         wallets: Arc::new(RwLock::new(wallets)),
         swap_guards: Default::default(),
@@ -7375,8 +7442,6 @@ async fn handle_push_reaches_every_wallet_of_the_recipient() {
     app.handle_push(bcr_wallet_transport::push::PushPayload {
         event_id: pushed.id,
         recipient,
-        relay_url: "wss://relay.example".to_owned(),
-        kind: 1059,
     })
     .await
     .unwrap();
@@ -7431,3 +7496,301 @@ async fn claim_is_renewed_while_a_slow_reclaim_runs() {
     assert_eq!(out, 7);
     assert_eq!(renewals.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
+
+struct StallCatchUp(MockTransport);
+
+#[async_trait::async_trait]
+impl TransportApi for StallCatchUp {
+    async fn send_private_msg(&self, target: String, payload: String) -> TransportResult<EventId> {
+        self.0.send_private_msg(target, payload).await
+    }
+    async fn shutdown(&self) {
+        self.0.shutdown().await
+    }
+    fn relays(&self) -> &[nostr::types::RelayUrl] {
+        self.0.relays()
+    }
+    async fn has_connected_relays(&self) -> bool {
+        self.0.has_connected_relays().await
+    }
+    async fn retry_messages(&self) -> TransportResult<usize> {
+        self.0.retry_messages().await
+    }
+    async fn queue_retry_message(
+        &self,
+        recipient: Option<String>,
+        payload: String,
+    ) -> TransportResult<()> {
+        self.0.queue_retry_message(recipient, payload).await
+    }
+    async fn fetch_relay_list(
+        &self,
+        npub: nostr::key::PublicKey,
+        relays: Vec<nostr::types::RelayUrl>,
+    ) -> TransportResult<Vec<nostr::types::RelayUrl>> {
+        self.0.fetch_relay_list(npub, relays).await
+    }
+    async fn fetch_gift_wraps(
+        &self,
+        ids: Vec<EventId>,
+    ) -> TransportResult<Vec<nostr::event::Event>> {
+        self.0.fetch_gift_wraps(ids).await
+    }
+    async fn fetch_gift_wraps_since(
+        &self,
+        _since: nostr::types::Timestamp,
+    ) -> TransportResult<Vec<nostr::event::Event>> {
+        std::future::pending().await
+    }
+    async fn decode_gift_wrap(
+        &self,
+        event: &nostr::event::Event,
+    ) -> TransportResult<Option<bcr_wallet_transport::NostrWalletEvent>> {
+        self.0.decode_gift_wrap(event).await
+    }
+    async fn send_device_request(
+        &self,
+        method: bcr_wallet_transport::push::DeviceMethod,
+        request: bcr_wallet_transport::push::DeviceRequest,
+    ) -> TransportResult<()> {
+        self.0.send_device_request(method, request).await
+    }
+}
+
+async fn app_with_wallet(
+    wallet: Arc<RwLock<Wallet>>,
+) -> (Arc<crate::AppState>, nostr::key::PublicKey) {
+    app_with_wallets(vec![wallet]).await
+}
+
+async fn app_with_wallets(
+    wallets: Vec<Arc<RwLock<Wallet>>>,
+) -> (Arc<crate::AppState>, nostr::key::PublicKey) {
+    let node_id = wallets[0].read().await.node_id();
+    let npub = node_id.npub();
+    let ids: Vec<String> = (1..=wallets.len()).map(|i| format!("w-{i}")).collect();
+    let listed = ids.clone();
+    let mut repo = bcr_wallet_persistence::MockPurseRepository::new();
+    repo.expect_list_ids().returning(move || Ok(listed.clone()));
+    repo.expect_load().returning(move |id| {
+        Ok(bcr_wallet_core::types::WalletConfig {
+            wallet_id: id.to_owned(),
+            network: node_id.network(),
+            pub_key: node_id.pub_key(),
+            ..crate::purse::tests::wlt_cfg()
+        })
+    });
+    let app = crate::tests::app_state_of(Arc::new(crate::purse::Purse {
+        repo: Box::new(repo),
+        contact_repos: HashMap::new(),
+        wallets: Arc::new(RwLock::new(ids.into_iter().zip(wallets).collect())),
+        swap_guards: Default::default(),
+        events: Default::default(),
+    }));
+    (app, npub)
+}
+
+fn deadline_in(millis: u64) -> tokio::time::Instant {
+    tokio::time::Instant::now() + Duration::from_millis(millis)
+}
+
+struct WrapScenario {
+    app: Arc<crate::AppState>,
+    push: bcr_wallet_transport::push::PushPayload,
+    request: Uuid,
+    stored: tokio::sync::mpsc::UnboundedReceiver<Uuid>,
+}
+
+async fn wrap_scenario() -> WrapScenario {
+    let mut ctx = wallet_ctx();
+    let request = Uuid::new_v4();
+    let pushed = gift_wrap();
+    let time = pushed.created_at;
+    ctx.nostr_repo
+        .expect_due_push_retries()
+        .returning(|| Ok(vec![]));
+    expect_push_fetches(&mut ctx, vec![pushed.clone()], vec![pushed.clone()]);
+    expect_claims_once_per_event(&mut ctx);
+    expect_decoded_requests(&mut ctx, vec![(pushed.id, request)]);
+    ctx.nostr_repo
+        .expect_complete_push_claim()
+        .withf(move |_, at| *at == Some(time))
+        .times(1)
+        .returning(|_, _| Ok(()));
+    let stored = record_stored_payment_requests(&mut ctx);
+    let wlt = wallet(ctx).await;
+    let (app, recipient) = app_with_wallet(wlt).await;
+    let push = bcr_wallet_transport::push::PushPayload {
+        event_id: pushed.id,
+        recipient,
+    };
+    WrapScenario {
+        app,
+        push,
+        request,
+        stored,
+    }
+}
+
+#[tokio::test]
+async fn push_and_sync_same_wrap_once() {
+    let mut pushed_first = wrap_scenario().await;
+    pushed_first
+        .app
+        .handle_push(pushed_first.push.clone())
+        .await
+        .unwrap();
+    let report = pushed_first.app.sync_once(deadline_in(5000)).await;
+    assert_eq!(report, crate::SyncReport::default());
+    assert_eq!(
+        pushed_first.stored.try_recv().unwrap(),
+        pushed_first.request
+    );
+    assert!(pushed_first.stored.try_recv().is_err());
+
+    let mut synced_first = wrap_scenario().await;
+    let report = synced_first.app.sync_once(deadline_in(5000)).await;
+    assert_eq!(report.payment_requests, vec![synced_first.request]);
+    assert!(report.transactions.is_empty());
+    synced_first
+        .app
+        .handle_push(synced_first.push.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        synced_first.stored.try_recv().unwrap(),
+        synced_first.request
+    );
+    assert!(synced_first.stored.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn sync_failing_wallet_keeps_other_wallets_items() {
+    let mut failing = wallet_ctx();
+    let down = || bcr_wallet_persistence::error::Error::BorshSerialization("boom".into());
+    failing
+        .nostr_repo
+        .expect_due_push_retries()
+        .returning(move || Err(down()));
+    failing
+        .nostr_repo
+        .expect_current_offset()
+        .returning(move || Err(down()));
+    let (healthy, mut stored) = one_event_wallet().await;
+    let (app, _) = app_with_wallets(vec![wallet(failing).await, healthy]).await;
+
+    let report = app.sync_once(deadline_in(5000)).await;
+
+    assert_eq!(report.payment_requests, vec![stored.try_recv().unwrap()]);
+    assert!(!report.timed_out);
+}
+
+#[tokio::test]
+async fn sync_deadline_finishes_inflight_reclaim_and_starts_no_other() {
+    let mut ctx = wallet_ctx();
+    let events = [gift_wrap(), gift_wrap(), gift_wrap()];
+    let requests: Vec<_> = events
+        .iter()
+        .map(|event| (event.id, Uuid::new_v4()))
+        .collect();
+    let slow = requests[1].1;
+    ctx.nostr_repo.expect_release_push_claim().never();
+    ctx.nostr_repo
+        .expect_due_push_retries()
+        .returning(|| Ok(vec![]));
+    ctx.nostr_repo
+        .expect_current_offset()
+        .returning(|| Ok(nostr::types::Timestamp::zero()));
+    let all = events.to_vec();
+    ctx.nostr_transport
+        .expect_fetch_gift_wraps_since()
+        .returning(move |_| Ok(all.clone()));
+    expect_claims_once_per_event(&mut ctx);
+    expect_decoded_requests(&mut ctx, requests.clone());
+    ctx.nostr_repo
+        .expect_complete_push_claim()
+        .times(3)
+        .returning(|_, _| Ok(()));
+    ctx.payment_request_repo
+        .expect_add_payment_request()
+        .returning(move |request| {
+            if request.id == slow {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            Ok(())
+        });
+    let (app, _) = app_with_wallet(wallet(ctx).await).await;
+
+    let first = app.sync_once(deadline_in(200)).await;
+
+    assert_eq!(first.payment_requests, vec![requests[0].1, slow]);
+    assert!(first.timed_out);
+
+    let second = app.sync_once(deadline_in(5000)).await;
+
+    assert_eq!(second.payment_requests, vec![requests[2].1]);
+    assert!(!second.timed_out);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sync_deadline_stops_a_stalled_relay_fetch() {
+    let mut ctx = wallet_ctx();
+    ctx.stall_catch_up = true;
+    let retried = gift_wrap();
+    let due = retried.id;
+    let request = Uuid::new_v4();
+    ctx.nostr_repo
+        .expect_due_push_retries()
+        .returning(move || Ok(vec![due.to_hex()]));
+    ctx.nostr_transport
+        .expect_fetch_gift_wraps()
+        .returning(move |_| Ok(vec![retried.clone()]));
+    expect_claims_once_per_event(&mut ctx);
+    expect_decoded_requests(&mut ctx, vec![(due, request)]);
+    ctx.nostr_repo
+        .expect_complete_push_claim()
+        .returning(|_, _| Ok(()));
+    let _stored = record_stored_payment_requests(&mut ctx);
+    ctx.nostr_repo
+        .expect_current_offset()
+        .returning(|| Ok(nostr::types::Timestamp::zero()));
+    let (app, _) = app_with_wallet(wallet(ctx).await).await;
+
+    let report = app.sync_once(deadline_in(1000)).await;
+
+    assert_eq!(report.payment_requests, vec![request]);
+    assert!(report.timed_out);
+}
+
+async fn one_event_wallet() -> (
+    Arc<RwLock<Wallet>>,
+    tokio::sync::mpsc::UnboundedReceiver<Uuid>,
+) {
+    let mut ctx = wallet_ctx();
+    let events = vec![gift_wrap()];
+    let decoded: Vec<_> = events.iter().map(|e| (e.id, Uuid::new_v4())).collect();
+    let due: Vec<String> = events.iter().map(|e| e.id.to_hex()).collect();
+    ctx.nostr_repo
+        .expect_due_push_retries()
+        .returning(move || Ok(due.clone()));
+    ctx.nostr_repo
+        .expect_current_offset()
+        .returning(|| Ok(nostr::types::Timestamp::zero()));
+    let (named, missed) = (events.clone(), events.clone());
+    ctx.nostr_transport
+        .expect_fetch_gift_wraps()
+        .returning(move |_| Ok(named.clone()));
+    ctx.nostr_transport
+        .expect_fetch_gift_wraps_since()
+        .returning(move |_| Ok(missed.clone()));
+    expect_claims_once_per_event(&mut ctx);
+    expect_decoded_requests(&mut ctx, decoded);
+    ctx.nostr_repo
+        .expect_complete_push_claim()
+        .times(1)
+        .returning(|_, _| Ok(()));
+    let stored = record_stored_payment_requests(&mut ctx);
+    (wallet(ctx).await, stored)
+}
+
+mod crash;

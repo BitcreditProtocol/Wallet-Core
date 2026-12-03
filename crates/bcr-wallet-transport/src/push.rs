@@ -16,8 +16,6 @@ pub const PUSH_PATH: &str = "push";
 pub struct PushPayload {
     pub event_id: EventId,
     pub recipient: PublicKey,
-    pub relay_url: String,
-    pub kind: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

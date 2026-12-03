@@ -9,6 +9,7 @@ async-trait.workspace = true
 bcr-common = {workspace = true}
 bcr-wallet-core = {workspace = true}
 bcr-wallet-persistence = {workspace = true, features = ["db-redb"]}
+bcr-wallet-push = {workspace = true}
 bcr-wallet-transport = {workspace = true}
 bip39.workspace = true
 bitcoin.workspace = true
