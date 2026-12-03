@@ -163,16 +163,17 @@ library, which takes minutes the first time.
 
 ### iOS push preview
 
-The `bcr_wallet_push` pod (`ios/bcr_wallet_push.podspec`) is for the notification service
-extension (about 24 MB memory limit). Its build phase runs `ios/build_preview.sh ios`, which
-builds `bcr-wallet-push` alone for the SDK being built into
-`target/ios-preview/<sdk>/libbcr_wallet_push.a`; the committed header
-`ios/push/bcr_wallet_push.h` declares its only exports, `bcr_push_preview` and
+The `bcr-wallet-push` crate is for the notification service extension (about 24 MB memory
+limit). The extension target runs `crates/bcr-wallet-push/build_preview.sh ios` in a build
+phase before compiling, which builds the crate alone for the SDK being built into
+`target/ios-preview/<sdk>/libbcr_wallet_push.a`, links that library and has
+`crates/bcr-wallet-push/include` in its header search paths; the committed header
+`bcr_wallet_push.h` there declares its only exports, `bcr_push_preview` and
 `bcr_push_preview_free`. `bcr_push_preview` takes the concatenated 32-byte Nostr secret keys,
 the gift wrap JSON and the network name (`bitcoin`, `testnet`, `testnet4`, `signet`, `regtest`)
 and returns the preview, which the caller frees with `bcr_push_preview_free`. The preview is
 JSON with `title`, `body`, `kind` and `amount`; `kind` and `amount` are null unless the event
-is verified. `ios/build_preview.sh --host` builds the host static library, checks
+is verified. `crates/bcr-wallet-push/build_preview.sh --host` builds the host static library, checks
 its exported symbols and checks that a call stays under 24576 KB RSS.
 
 Keychain: the app stores the Nostr secret keys, and only those, in a keychain
