@@ -113,6 +113,12 @@ struct SyncWorld {
     decoded: HashMap<EventId, bcr_wallet_transport::NostrWalletEvent>,
     amounts: Vec<u64>,
     credited: Arc<StdMutex<HashMap<cashu::PublicKey, Amount>>>,
+    committed: Arc<StdMutex<HashSet<secp256k1::schnorr::Signature>>>,
+}
+
+fn commitment_of(ys: &[cashu::PublicKey]) -> secp256k1::schnorr::Signature {
+    let x = &ys[0].to_bytes()[1..];
+    secp256k1::schnorr::Signature::from_slice(&[x, x].concat()).unwrap()
 }
 
 struct SyncStore {
@@ -148,6 +154,7 @@ impl SyncWorld {
             decoded,
             amounts,
             credited: Default::default(),
+            committed: Default::default(),
         }
     }
 
@@ -186,18 +193,27 @@ impl SyncWorld {
     fn pocket(&self) -> MockDebitPocket {
         let mut pocket = MockDebitPocket::new();
         pocket.expect_unit().return_const(CurrencyUnit::Sat);
-        let credited = self.credited.clone();
+        let (credited, committed) = (self.credited.clone(), self.committed.clone());
         pocket
             .expect_receive_proofs()
             .returning(move |_, _, proofs, _| {
+                let ys: Vec<_> = proofs.iter().map(|p| p.y().unwrap()).collect();
+                let commitment = commitment_of(&ys);
                 let mut credited = credited.lock().unwrap();
-                let mut ys = Vec::new();
-                for proof in &proofs {
-                    let y = proof.y().unwrap();
-                    credited.entry(y).or_insert(proof.amount);
-                    ys.push(y);
+                if !committed.lock().unwrap().contains(&commitment) {
+                    if ys.iter().any(|y| credited.contains_key(y)) {
+                        return Err(Error::Swap("proofs already spent".into()));
+                    }
+                    credited.extend(ys.iter().copied().zip(proofs.iter().map(|p| p.amount)));
+                    committed.lock().unwrap().insert(commitment);
                 }
-                Ok((proofs.total_amount().unwrap(), ys))
+                Ok((proofs.total_amount().unwrap(), ys, Some(commitment)))
+            });
+        let committed = self.committed.clone();
+        pocket
+            .expect_delete_swap_commitment()
+            .returning(move |commitment| {
+                committed.lock().unwrap().remove(&commitment);
             });
         pocket
     }
@@ -270,7 +286,7 @@ async fn crash_consistency_sync_forget_at_each_await() {
         let finished = drive_then_forget(
             async move {
                 let mut run = SyncRun::default();
-                wallet.read().await.sync_once(&mut run).await
+                wallet.read().await.sync_once(&mut run).await.unwrap()
             },
             awaits,
         )
@@ -313,7 +329,8 @@ async fn crash_consistency_sync_forget_at_each_await() {
             .read()
             .await
             .sync_once(&mut SyncRun::default())
-            .await;
+            .await
+            .unwrap();
         world.assert_transactions_unique(&reopened).await;
 
         for i in world.unsettled(&reopened).await {
@@ -328,7 +345,8 @@ async fn crash_consistency_sync_forget_at_each_await() {
             .read()
             .await
             .sync_once(&mut SyncRun::default())
-            .await;
+            .await
+            .unwrap();
 
         let txs = world.assert_transactions_unique(&reopened).await;
         assert_eq!(txs.len(), world.events.len(), "forgotten at await {awaits}");
@@ -368,7 +386,7 @@ fn mint_pocket(received: Arc<StdMutex<Vec<cashu::Proof>>>) -> MockDebitPocket {
             }
             let amount = proofs.total_amount().unwrap();
             swapped.extend(proofs);
-            Ok((amount, vec![]))
+            Ok((amount, vec![], None))
         });
     pocket
         .expect_restore_local_proofs()

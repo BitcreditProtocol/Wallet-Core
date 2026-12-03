@@ -5550,12 +5550,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WalletSyncResponse dco_decode_wallet_sync_response(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return WalletSyncResponse(
       transactions: dco_decode_list_synced_transaction(arr[0]),
       paymentRequests: dco_decode_list_String(arr[1]),
       timedOut: dco_decode_bool(arr[2]),
+      failedWallets: dco_decode_list_String(arr[3]),
     );
   }
 
@@ -8148,10 +8149,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_transactions = sse_decode_list_synced_transaction(deserializer);
     var var_paymentRequests = sse_decode_list_String(deserializer);
     var var_timedOut = sse_decode_bool(deserializer);
+    var var_failedWallets = sse_decode_list_String(deserializer);
     return WalletSyncResponse(
       transactions: var_transactions,
       paymentRequests: var_paymentRequests,
       timedOut: var_timedOut,
+      failedWallets: var_failedWallets,
     );
   }
 
@@ -10494,6 +10497,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_synced_transaction(self.transactions, serializer);
     sse_encode_list_String(self.paymentRequests, serializer);
     sse_encode_bool(self.timedOut, serializer);
+    sse_encode_list_String(self.failedWallets, serializer);
   }
 
   @protected

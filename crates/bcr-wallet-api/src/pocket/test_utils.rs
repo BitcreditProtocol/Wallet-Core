@@ -139,7 +139,7 @@ pub mod tests {
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
                 proofs: Vec<cashu::Proof>,
                 swap_config: SwapConfig,
-            ) -> Result<(Amount, Vec<cashu::PublicKey>)>;
+            ) -> Result<(Amount, Vec<cashu::PublicKey>, Option<bitcoin::secp256k1::schnorr::Signature>)>;
             async fn prepare_send(&self, amount: Amount,
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
             ) -> Result<SendSummary>;
@@ -251,6 +251,7 @@ pub mod tests {
                 alpha_beta: Arc<dyn crate::pocket::BetaProvider>,
             ) -> Result<Vec<cashu::Proof>>;
             async fn delete_exchange_record(&self, hash_lock: bitcoin::hashes::sha256::Hash) -> Result<()>;
+            async fn delete_swap_commitment(&self, commitment: bitcoin::secp256k1::schnorr::Signature);
             fn exchange_key(&self, proofs: &[cashu::Proof]) -> Result<cashu::SecretKey>;
             async fn refund_expired_exchanges(
                 &self,

@@ -46,7 +46,11 @@ pub trait PocketApi: SendSync {
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         proofs: Vec<cashu::Proof>,
         swap_config: SwapConfig,
-    ) -> Result<(Amount, Vec<cashu::PublicKey>)>;
+    ) -> Result<(
+        Amount,
+        Vec<cashu::PublicKey>,
+        Option<bitcoin::secp256k1::schnorr::Signature>,
+    )>;
     async fn prepare_send(
         &self,
         amount: Amount,
@@ -497,7 +501,7 @@ async fn resume_stored(
     Ok(None)
 }
 
-async fn delete_swap_commitment(
+pub(crate) async fn delete_swap_commitment(
     db: &dyn PocketRepository,
     commitment: bitcoin::secp256k1::schnorr::Signature,
 ) {
@@ -742,7 +746,7 @@ async fn swap(
     db: &dyn PocketRepository,
     swap_config: SwapConfig,
     attestation: wire_attestation::IssuanceAttestation,
-) -> Result<Amount> {
+) -> Result<(Amount, bitcoin::secp256k1::schnorr::Signature)> {
     let total_input = inputs.total_amount()?;
     let input_len = inputs.len();
     let blinds: Vec<cdk00::BlindedMessage> = premints
@@ -773,8 +777,7 @@ async fn swap(
         db.store_new(proof).await?;
         total_cashed_in += amount;
     }
-    delete_swap_commitment(db, commitment).await;
-    Ok(total_cashed_in)
+    Ok((total_cashed_in, commitment))
 }
 
 ///////////////////////////////////////////// swap_proofs_to_target
@@ -1484,7 +1487,7 @@ mod tests {
         });
 
         let arc_client: Arc<dyn ClowderMintConnector> = Arc::new(mockclient);
-        let amount = super::swap(
+        let (amount, commitment) = super::swap(
             unit,
             inputs,
             premints,
@@ -1498,6 +1501,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(amount, Amount::from(24));
+        delete_swap_commitment(&mockdb, commitment).await;
     }
 
     #[tokio::test]

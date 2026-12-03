@@ -5369,10 +5369,12 @@ impl SseDecode for crate::api::WalletSyncResponse {
         let mut var_transactions = <Vec<crate::api::SyncedTransaction>>::sse_decode(deserializer);
         let mut var_paymentRequests = <Vec<String>>::sse_decode(deserializer);
         let mut var_timedOut = <bool>::sse_decode(deserializer);
+        let mut var_failedWallets = <Vec<String>>::sse_decode(deserializer);
         return crate::api::WalletSyncResponse {
             transactions: var_transactions,
             payment_requests: var_paymentRequests,
             timed_out: var_timedOut,
+            failed_wallets: var_failedWallets,
         };
     }
 }
@@ -8217,6 +8219,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletSyncResponse {
             self.transactions.into_into_dart().into_dart(),
             self.payment_requests.into_into_dart().into_dart(),
             self.timed_out.into_into_dart().into_dart(),
+            self.failed_wallets.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -9996,6 +9999,7 @@ impl SseEncode for crate::api::WalletSyncResponse {
         <Vec<crate::api::SyncedTransaction>>::sse_encode(self.transactions, serializer);
         <Vec<String>>::sse_encode(self.payment_requests, serializer);
         <bool>::sse_encode(self.timed_out, serializer);
+        <Vec<String>>::sse_encode(self.failed_wallets, serializer);
     }
 }
 

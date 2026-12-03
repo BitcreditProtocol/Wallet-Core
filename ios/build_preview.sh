@@ -37,6 +37,7 @@ host() {
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 extern char *bcr_push_preview(const unsigned char *, size_t, const unsigned char *, size_t, const char *);
 extern void bcr_push_preview_free(char *);
 static unsigned char *slurp(const char *path, size_t *len) {
@@ -54,6 +55,7 @@ int main(int argc, char **argv) {
   unsigned char *event = slurp(argv[2], &elen);
   char *text = bcr_push_preview(key, klen, event, elen, "testnet");
   if (!text) return 1;
+  if (!strstr(text, "\"kind\":\"contact_payment\"")) return 3;
   puts(text);
   bcr_push_preview_free(text);
   return 0;

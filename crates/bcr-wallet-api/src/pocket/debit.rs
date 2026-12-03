@@ -122,6 +122,7 @@ pub trait DebitPocketApi: super::PocketApi {
         alpha_beta: Arc<dyn BetaProvider>,
     ) -> Result<Vec<Proof>>;
     async fn delete_exchange_record(&self, hash_lock: Sha256) -> Result<()>;
+    async fn delete_swap_commitment(&self, commitment: bitcoin::secp256k1::schnorr::Signature);
     fn exchange_key(&self, proofs: &[Proof]) -> Result<cashu::SecretKey>;
     /// Refunds every exchange past its locktime as foreign mint proofs of its alpha.
     async fn refund_expired_exchanges(
@@ -424,13 +425,33 @@ impl Pocket {
         inputs: HashMap<cdk01::PublicKey, cdk00::Proof>,
         swap_config: SwapConfig,
     ) -> Result<(Amount, Vec<cdk01::PublicKey>)> {
+        let (cashed_in, ys, commitment) = self
+            .digest_committed(client, keysets_info, inputs, swap_config)
+            .await?;
+        if let Some(commitment) = commitment {
+            super::delete_swap_commitment(self.pdb.as_ref(), commitment).await;
+        }
+        Ok((cashed_in, ys))
+    }
+
+    async fn digest_committed(
+        &self,
+        client: Arc<dyn ClowderMintConnector>,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+        inputs: HashMap<cdk01::PublicKey, cdk00::Proof>,
+        swap_config: SwapConfig,
+    ) -> Result<(
+        Amount,
+        Vec<cdk01::PublicKey>,
+        Option<bitcoin::secp256k1::schnorr::Signature>,
+    )> {
         let keysets_info: HashMap<cashu::Id, KeySetInfo> = keysets_info
             .iter()
             .map(|(id, info)| ((*id).into(), info.clone()))
             .collect();
         if inputs.is_empty() {
             tracing::warn!("DbPocket::digest_proofs: empty inputs");
-            return Ok((Amount::ZERO, Vec::new()));
+            return Ok((Amount::ZERO, Vec::new(), None));
         }
         // prepare data
         let (ys, swap_proofs): (Vec<_>, Vec<_>) = inputs.into_iter().unzip();
@@ -463,7 +484,7 @@ impl Pocket {
         }
 
         // swap
-        let cashed_in = swap(
+        let (cashed_in, commitment) = swap(
             self.unit.clone(),
             swap_proofs,
             premints,
@@ -475,7 +496,7 @@ impl Pocket {
             attestation,
         )
         .await?;
-        Ok((cashed_in, ys))
+        Ok((cashed_in, ys, Some(commitment)))
     }
 
     async fn compute_send_costs(
@@ -657,7 +678,11 @@ impl super::PocketApi for Pocket {
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         inputs: Vec<cdk00::Proof>,
         swap_config: SwapConfig,
-    ) -> Result<(Amount, Vec<cdk01::PublicKey>)> {
+    ) -> Result<(
+        Amount,
+        Vec<cdk01::PublicKey>,
+        Option<bitcoin::secp256k1::schnorr::Signature>,
+    )> {
         self.validate_keysets(keysets_info, &inputs)?;
         // storing proofs in pending state
         let mut proofs: HashMap<cdk01::PublicKey, cdk00::Proof> =
@@ -666,7 +691,7 @@ impl super::PocketApi for Pocket {
             let y = input.y()?;
             proofs.insert(y, input);
         }
-        self.digest_proofs(client, keysets_info, proofs, swap_config)
+        self.digest_committed(client, keysets_info, proofs, swap_config)
             .await
     }
 
@@ -1629,6 +1654,10 @@ impl DebitPocketApi for Pocket {
         Ok(self.pdb.delete_exchange_record(hash_lock).await?)
     }
 
+    async fn delete_swap_commitment(&self, commitment: bitcoin::secp256k1::schnorr::Signature) {
+        super::delete_swap_commitment(self.pdb.as_ref(), commitment).await
+    }
+
     fn exchange_key(&self, proofs: &[Proof]) -> Result<cashu::SecretKey> {
         super::exchange_key(&self.seed, proofs)
     }
@@ -1921,11 +1950,12 @@ mod tests {
             Ok(y)
         });
         let pocket = pocket(Arc::new(pdb), Arc::new(mdb));
-        let (cashed, _) = pocket
+        let (cashed, _, commitment) = pocket
             .receive_proofs(Arc::new(connector), &k_infos, proofs, test_swap_config())
             .await
             .unwrap();
         assert_eq!(cashed, Amount::from(24u64));
+        pocket.delete_swap_commitment(commitment.unwrap()).await;
     }
 
     fn in_memory_pdb() -> Arc<bcr_wallet_persistence::redb::pocket::PocketDB> {
@@ -1991,12 +2021,14 @@ mod tests {
             )
             .await
             .expect_err("the swap response is lost");
-        let (cashed, _) = pocket
+        let (cashed, _, commitment) = pocket
             .receive_proofs(connector, &k_infos, proofs, test_swap_config())
             .await
             .unwrap();
 
         assert_eq!(cashed, Amount::from(24u64));
+        assert_eq!(pdb.list_commitments().await.unwrap().len(), 1);
+        pocket.delete_swap_commitment(commitment.unwrap()).await;
         assert!(pdb.list_commitments().await.unwrap().is_empty());
         let unspent = pdb.list_unspent().await.unwrap();
         assert_eq!(
@@ -2117,12 +2149,13 @@ mod tests {
 
         let spent_proof = stored.lock().unwrap().pop().unwrap();
         spent.lock().unwrap().insert(spent_proof.y().unwrap());
-        let (cashed, _) = pocket
+        let (cashed, _, commitment) = pocket
             .receive_proofs(connector, &k_infos, proofs, test_swap_config())
             .await
             .unwrap();
 
         assert_eq!(cashed + spent_proof.amount, Amount::from(24u64));
+        pocket.delete_swap_commitment(commitment.unwrap()).await;
         assert!(commitments.lock().unwrap().is_empty());
         let stored = stored.lock().unwrap();
         assert_eq!(stored.len(), 1);

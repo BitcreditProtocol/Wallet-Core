@@ -368,6 +368,7 @@ pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncRespon
             .map(|id| id.to_string())
             .collect(),
         timed_out: report.timed_out,
+        failed_wallets: report.failed_wallets,
     })
 }
 
@@ -1431,6 +1432,7 @@ pub struct WalletSyncResponse {
     pub transactions: Vec<SyncedTransaction>,
     pub payment_requests: Vec<String>,
     pub timed_out: bool,
+    pub failed_wallets: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
