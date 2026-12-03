@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CRATE=bcr-wallet-push
 LIB=libbcr_wallet_push.a
 RSS_LIMIT_KB=24576
@@ -76,6 +76,7 @@ PY
 }
 
 ios() {
+  export PATH="$HOME/.cargo/bin:$PATH"
   local targets=() t
   case "${PLATFORM_NAME:?run from Xcode}" in
     iphoneos) targets=(aarch64-apple-ios) ;;
