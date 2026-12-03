@@ -17,7 +17,7 @@
 * A Nostr fetch that no relay answered fails with `Error::Network` instead of returning no events
 * Catch-up covers the 7 days before the Nostr offset as it was before the sync's own retries, and before now when a gift wrap is dated in the future; a gift wrap the wallet cannot decode no longer advances the Nostr offset
 * A reclaim or a received payment repeated after an interruption no longer duplicates or overwrites its transaction; a received payment keeps its swap commitment until its transaction is stored
-* The iOS preview ships as its own pod `bcr_wallet_push`, separate from the Flutter plugin pod `wallet_ffi`
+* The iOS notification extension builds the preview library with `crates/bcr-wallet-push/build_preview.sh ios` and includes `crates/bcr-wallet-push/include/bcr_wallet_push.h`
 * **Breaking (build):** `wallet_ffi` is built by a Dart build hook (`hook/build.dart`, native assets) instead of cargokit, CocoaPods and the plugin's platform folders, so it supports Swift Package Manager by no longer being an iOS/macOS plugin (#389). No Dart or Rust API changes. Consuming apps must:
     * use Flutter 3.50.0 or newer and have rustup installed for local builds; the hook installs the Rust version and targets pinned in `crates/bcr-wallet-ffi/rust-toolchain.toml` (Android builds also need NDK r27+)
     * drop `wallet_ffi` from CocoaPods: `pod install` no longer finds a `wallet_ffi` pod, and an app with no other CocoaPods plugin can delete its `Podfile`, `Podfile.lock` and CocoaPods CI setup

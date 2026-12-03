@@ -161,6 +161,20 @@ executable runs it only if that executable's package depends on `wallet_ffi`
 published, so on those hosts the hook needs rustup and compiles the Rust
 library, which takes minutes the first time.
 
+Then, in `main.dart`:
+
+```dart
+import 'package:wallet_ffi/wallet_ffi.dart';
+
+/// Call once at startup, after `WidgetsFlutterBinding.ensureInitialized()`,
+/// with a `WalletFfiConfig` built from the app's settings (database folder,
+/// log level, job intervals, mnemonics, Esplora URLs, ...).
+Future<void> startWallet(WalletFfiConfig conf) async {
+  await RustLib.init();
+  await initWalletFfi(conf: conf);
+}
+```
+
 ### iOS push preview
 
 The `bcr-wallet-push` crate is for the notification service extension (about 24 MB memory
@@ -182,17 +196,3 @@ shared access group readable by the extension, with accessibility
 the app adds one. The exported Nostr key also encrypts the wallet's stored
 proofs, so the extension must never get the database file: with the key and the
 file together, the bearer e-cash can be read and spent.
-
-Then, in `main.dart`:
-
-```dart
-import 'package:wallet_ffi/wallet_ffi.dart';
-
-/// Call once at startup, after `WidgetsFlutterBinding.ensureInitialized()`,
-/// with a `WalletFfiConfig` built from the app's settings (database folder,
-/// log level, job intervals, mnemonics, Esplora URLs, ...).
-Future<void> startWallet(WalletFfiConfig conf) async {
-  await RustLib.init();
-  await initWalletFfi(conf: conf);
-}
-```
