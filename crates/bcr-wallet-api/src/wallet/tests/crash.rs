@@ -41,8 +41,6 @@ impl futures::task::ArcWake for Wake {
     }
 }
 
-/// Polls `fut` up to its `awaits`-th pending point and leaks it there, so no destructor runs
-/// as in a killed process. Returns whether it finished before that point.
 async fn drive_then_forget<F: Future>(fut: F, awaits: usize) -> bool {
     let wake = Arc::new(Wake(tokio::sync::Notify::new()));
     let waker = futures::task::waker(wake.clone());

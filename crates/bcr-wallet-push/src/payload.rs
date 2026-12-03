@@ -122,12 +122,9 @@ fn proof(r: &mut Reader) -> Option<u64> {
 
 type Amount = Option<u64>;
 
-fn contact_payment(r: &mut Reader, full: bool) -> Option<(ClaimedSender, Amount)> {
+fn contact_payment(r: &mut Reader) -> Option<(ClaimedSender, Amount)> {
     r.option(|r| r.take(UUID_LEN))?;
     let sender = node_id(r)?;
-    if !full {
-        return Some((sender, None));
-    }
     let mut total = Some(0u64);
     r.vec(|r| {
         let amount = proof(r)?;
@@ -141,12 +138,9 @@ fn contact_payment(r: &mut Reader, full: bool) -> Option<(ClaimedSender, Amount)
     Some((sender, total))
 }
 
-fn contact_payment_request(r: &mut Reader, full: bool) -> Option<(ClaimedSender, Amount)> {
+fn contact_payment_request(r: &mut Reader) -> Option<(ClaimedSender, Amount)> {
     r.take(UUID_LEN)?;
     let sender = node_id(r)?;
-    if !full {
-        return Some((sender, None));
-    }
     r.option(Reader::string)?;
     mint_url(r)?;
     let amount = r.u64()?;
@@ -156,38 +150,25 @@ fn contact_payment_request(r: &mut Reader, full: bool) -> Option<(ClaimedSender,
     Some((sender, Some(amount)))
 }
 
-fn payment_request_action(r: &mut Reader, full: bool) -> Option<(ClaimedSender, Amount)> {
+fn payment_request_action(r: &mut Reader) -> Option<(ClaimedSender, Amount)> {
     r.take(UUID_LEN)?;
     matches!(r.u8()?, 0 | 1).then_some(())?;
     let actor = node_id(r)?;
-    if !full {
-        return Some((actor, None));
-    }
     r.take(8)?;
     r.option(Reader::string)?;
     Some((actor, None))
 }
 
-fn read(kind: PushKind, data: &[u8], full: bool) -> Option<(ClaimedSender, Amount)> {
+pub(crate) fn read(kind: PushKind, data: &[u8]) -> Option<(ClaimedSender, Amount)> {
     let mut r = Reader(data);
     let read = match kind {
-        PushKind::ContactPayment => contact_payment(&mut r, full),
-        PushKind::ContactPaymentRequest => contact_payment_request(&mut r, full),
-        PushKind::PaymentRequestAction => payment_request_action(&mut r, full),
+        PushKind::ContactPayment => contact_payment(&mut r),
+        PushKind::ContactPaymentRequest => contact_payment_request(&mut r),
+        PushKind::PaymentRequestAction => payment_request_action(&mut r),
         PushKind::Cdk18 => return None,
     }?;
-    if full {
-        r.finished()?;
-    }
+    r.finished()?;
     Some(read)
-}
-
-pub(crate) fn claimed_sender(kind: PushKind, data: &[u8]) -> Option<ClaimedSender> {
-    read(kind, data, false).map(|(sender, _)| sender)
-}
-
-pub(crate) fn complete_amount(kind: PushKind, data: &[u8]) -> Option<Amount> {
-    read(kind, data, true).map(|(_, amount)| amount)
 }
 
 #[cfg(test)]
@@ -269,23 +250,6 @@ mod tests {
     use super::fixtures::*;
     use super::*;
 
-    fn sender(kind: PushKind, data: &[u8]) -> Option<ClaimedSender> {
-        read(kind, data, true).map(|(sender, _)| sender)
-    }
-
-    #[test]
-    fn sender_prefix_is_read_without_validating_the_rest() {
-        let id = node_id_text('t', KEY);
-        let data = payment(&id, 2);
-        let prefix = &data[..1 + 4 + id.len()];
-        assert!(claimed_sender(PushKind::ContactPayment, prefix).is_some());
-        assert_eq!(complete_amount(PushKind::ContactPayment, prefix), None);
-        assert_eq!(
-            complete_amount(PushKind::ContactPayment, &data),
-            Some(Some(10))
-        );
-    }
-
     #[test]
     fn truncated_or_padded_payloads_are_rejected() {
         let id = node_id_text('t', KEY);
@@ -294,10 +258,10 @@ mod tests {
             (PushKind::ContactPaymentRequest, request(&id)),
             (PushKind::PaymentRequestAction, action(&id)),
         ] {
-            assert!(sender(kind, &data[..data.len() - 1]).is_none());
+            assert!(read(kind, &data[..data.len() - 1]).is_none());
             let mut padded = data.clone();
             padded.push(0);
-            assert!(sender(kind, &padded).is_none());
+            assert!(read(kind, &padded).is_none());
         }
     }
 
@@ -308,12 +272,12 @@ mod tests {
             node_id_text('t', "zz"),
             "nonsense".to_string(),
         ] {
-            assert!(sender(PushKind::PaymentRequestAction, &action(&id)).is_none());
+            assert!(read(PushKind::PaymentRequestAction, &action(&id)).is_none());
         }
         let mut data = payment(&node_id_text('t', KEY), 1);
         let at = data.windows(6).position(|w| w == b"secret").unwrap();
         data[at - 4 - 33 - 1..at - 4 - 1].fill(0xff);
-        assert!(sender(PushKind::ContactPayment, &data).is_none());
-        assert!(sender(PushKind::ContactPayment, &[0, 255, 255, 255, 255, 1]).is_none());
+        assert!(read(PushKind::ContactPayment, &data).is_none());
+        assert!(read(PushKind::ContactPayment, &[0, 255, 255, 255, 255, 1]).is_none());
     }
 }

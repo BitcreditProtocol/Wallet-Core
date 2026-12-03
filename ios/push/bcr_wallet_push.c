@@ -1,1 +1,1 @@
-// Empty source so CocoaPods creates a pod target and runs the build phase.
+#include "bcr_wallet_push.h"

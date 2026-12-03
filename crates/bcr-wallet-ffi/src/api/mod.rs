@@ -346,7 +346,8 @@ pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncRespon
             app_state.sync_once(deadline).await
         }
         None => {
-            let app_state = AppState::open(parse_app_state_config(req.config)).await?;
+            let app_state =
+                AppState::open(parse_app_state_config(req.config), Some(deadline)).await?;
             let report = app_state.sync_once(deadline).await;
             app_state.shutdown().await;
             report
@@ -384,7 +385,6 @@ pub fn decrypt_push_preview(req: DecryptPushPreviewRequest) -> PushPreviewRespon
     PushPreviewResponse {
         title: preview.title.to_owned(),
         body: preview.body.to_owned(),
-        specific: preview.specific,
         kind: preview.kind.and_then(|kind| match kind {
             bcr_wallet_push::PushKind::ContactPayment => Some(PushPreviewKind::Payment),
             bcr_wallet_push::PushKind::ContactPaymentRequest => {
@@ -399,14 +399,17 @@ pub fn decrypt_push_preview(req: DecryptPushPreviewRequest) -> PushPreviewRespon
     }
 }
 
-/// The same key encrypts the wallet's stored proofs at rest, so never share it alongside the database file.
 #[frb]
-pub async fn wallet_nostr_secret_key(
-    req: WalletRequest,
-) -> Result<WalletNostrSecretKeyResponse, WalletError> {
-    let app_state = get_app_state().await;
-    let secret = app_state.wallet_nostr_secret_key(&req.wallet_id)?;
-    WalletNostrSecretKeyResponse::from_secret(&secret)
+pub async fn nostr_secret_key_for_mnemonic(
+    req: NostrSecretKeyForMnemonicRequest,
+) -> Result<NostrSecretKeyForMnemonicResponse, WalletError> {
+    let parsed_mnemonic =
+        bip39::Mnemonic::from_str(&req.mnemonic).expect("Not a valid bip39 mnemonic");
+    let keypair = bcr_wallet_core::util::keypair_from_mnemonic(&parsed_mnemonic);
+    Ok(NostrSecretKeyForMnemonicResponse {
+        npub: keypair.x_only_public_key().0.to_string(),
+        secret_key: keypair.secret_bytes().to_vec(),
+    })
 }
 
 #[frb]
@@ -1479,27 +1482,19 @@ pub enum PushPreviewKind {
 pub struct PushPreviewResponse {
     pub title: String,
     pub body: String,
-    pub specific: bool,
     pub kind: Option<PushPreviewKind>,
     pub amount: Option<u64>,
 }
 
 #[derive(Clone)]
-pub struct WalletNostrSecretKeyResponse {
-    pub npub: String,
-    pub secret_key: Vec<u8>,
+pub struct NostrSecretKeyForMnemonicRequest {
+    pub mnemonic: String,
 }
 
-impl WalletNostrSecretKeyResponse {
-    fn from_secret(secret: &bitcoin::secp256k1::SecretKey) -> Result<Self, WalletError> {
-        let bytes = secret.secret_bytes();
-        let key = nostr::key::SecretKey::from_slice(&bytes)
-            .map_err(|e| WalletError::internal(e.to_string()))?;
-        Ok(Self {
-            npub: nostr::key::Keys::new(key).public_key().to_hex(),
-            secret_key: bytes.to_vec(),
-        })
-    }
+#[derive(Clone)]
+pub struct NostrSecretKeyForMnemonicResponse {
+    pub npub: String,
+    pub secret_key: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3127,6 +3122,25 @@ mod tests {
             assert!(matches!(err.kind, WalletErrorKind::BadRequest));
             assert!(matches!(err.code, WalletErrorCode::InvalidEventId));
         }
+    }
+
+    #[tokio::test]
+    async fn nostr_secret_key_for_mnemonic_is_the_key_of_the_wallet_npub() {
+        let network = bitcoin::Network::Testnet;
+        let (mnemonic, _) = bcr_wallet_api::generate_random_mnemonic(network);
+        let keypair = bcr_wallet_core::util::keypair_from_mnemonic(
+            &bip39::Mnemonic::from_str(&mnemonic).unwrap(),
+        );
+        let exported = nostr_secret_key_for_mnemonic(NostrSecretKeyForMnemonicRequest { mnemonic })
+            .await
+            .unwrap();
+        let secret = nostr::key::SecretKey::from_slice(&exported.secret_key).unwrap();
+        let npub = nostr::key::Keys::new(secret).public_key();
+        assert_eq!(npub.to_hex(), exported.npub);
+        assert_eq!(
+            npub,
+            bcr_common::core::NodeId::new(keypair.public_key(), network).npub()
+        );
     }
 
     #[tokio::test]

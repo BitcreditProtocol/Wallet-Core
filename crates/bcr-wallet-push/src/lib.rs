@@ -37,8 +37,13 @@ pub struct Classified {
     pub event_id: EventId,
     pub seal_sender: PublicKey,
     pub kind: PushKind,
-    pub claimed_sender: Option<ClaimedSender>,
     pub payload: Vec<u8>,
+}
+
+impl Classified {
+    pub fn claim(&self) -> Option<(ClaimedSender, Option<u64>)> {
+        payload::read(self.kind, &self.payload)
+    }
 }
 
 /// Append only: borsh encodes each variant by its declaration order.
@@ -87,18 +92,17 @@ pub async fn unwrap_and_classify(
         );
         return Ok(None);
     }
-    let (kind, claimed_sender, payload) = classify_content(&rumor.content);
+    let (kind, payload) = classify_content(rumor.content);
     Ok(Some(Classified {
         event_id: gift_wrap.id,
         seal_sender: sender,
         kind,
-        claimed_sender,
         payload,
     }))
 }
 
-fn classify_content(content: &str) -> (PushKind, Option<ClaimedSender>, Vec<u8>) {
-    if let Ok(data) = base58::decode(content)
+fn classify_content(content: String) -> (PushKind, Vec<u8>) {
+    if let Ok(data) = base58::decode(&content)
         && let Ok(envelope) = borsh::from_slice::<EventEnvelope>(&data)
     {
         let kind = match envelope.event_type {
@@ -106,10 +110,9 @@ fn classify_content(content: &str) -> (PushKind, Option<ClaimedSender>, Vec<u8>)
             EventType::ContactPaymentRequest => PushKind::ContactPaymentRequest,
             EventType::PaymentRequestAction => PushKind::PaymentRequestAction,
         };
-        let claimed = payload::claimed_sender(kind, &envelope.data);
-        return (kind, claimed, envelope.data);
+        return (kind, envelope.data);
     }
-    (PushKind::Cdk18, None, content.as_bytes().to_vec())
+    (PushKind::Cdk18, content.into_bytes())
 }
 
 #[cfg(test)]
@@ -118,9 +121,10 @@ mod tests {
 
     #[test]
     fn unknown_event_type_and_truncated_payload_name_no_sender() {
-        let unknown = borsh::to_vec(&(42u8, "1.0".to_string(), vec![0u8; 4])).unwrap();
-        assert_eq!(classify_content(&base58::encode(&unknown)).1, None);
-        let truncated = borsh::to_vec(&(1u8, "1.0".to_string(), vec![0u8; 4])).unwrap();
-        assert_eq!(classify_content(&base58::encode(&truncated)).1, None);
+        for event_type in [42u8, 1] {
+            let envelope = borsh::to_vec(&(event_type, "1.0".to_string(), vec![0u8; 4])).unwrap();
+            let (kind, payload) = classify_content(base58::encode(&envelope));
+            assert_eq!(payload::read(kind, &payload), None);
+        }
     }
 }
