@@ -5,7 +5,7 @@ use nostr::{
 };
 use zeroize::Zeroizing;
 
-use crate::{PushKind, is_authentic_sender, payload, unwrap_and_classify};
+use crate::{PushKind, is_authentic_sender, unwrap_and_classify};
 
 pub const MAX_EVENT_BYTES: usize = 64 * 1024;
 
@@ -13,7 +13,6 @@ pub const MAX_EVENT_BYTES: usize = 64 * 1024;
 pub struct Preview {
     pub title: &'static str,
     pub body: &'static str,
-    pub specific: bool,
     pub kind: Option<PushKind>,
     pub amount: Option<u64>,
 }
@@ -22,7 +21,6 @@ impl Preview {
     pub const GENERIC: Preview = Preview {
         title: "New activity",
         body: "Open the wallet to see what is new.",
-        specific: false,
         kind: None,
         amount: None,
     };
@@ -41,7 +39,6 @@ impl Preview {
         Preview {
             title,
             body,
-            specific: true,
             kind: Some(kind),
             amount,
         }
@@ -51,7 +48,6 @@ impl Preview {
         serde_json::json!({
             "title": self.title,
             "body": self.body,
-            "specific": self.specific,
             "kind": self.kind.map(<&str>::from),
             "amount": self.amount,
         })
@@ -141,15 +137,10 @@ fn try_preview(
     let classified = futures::executor::block_on(unwrap_and_classify(&wallet_keys, &event))
         .map_err(|_| PreviewError::Unwrap)?
         .ok_or(PreviewError::Unhandled)?;
-    let claimed = classified
-        .claimed_sender
-        .as_ref()
-        .ok_or(PreviewError::Unhandled)?;
-    if !is_authentic_sender(claimed, &classified.seal_sender, network) {
+    let (claimed, amount) = classified.claim().ok_or(PreviewError::Unhandled)?;
+    if !is_authentic_sender(&claimed, &classified.seal_sender, network) {
         return Err(PreviewError::UnauthenticSender);
     }
-    let amount = payload::complete_amount(classified.kind, &classified.payload)
-        .ok_or(PreviewError::Unhandled)?;
     Ok(Preview::of(classified.kind, amount))
 }
 
@@ -196,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn genuine_events_give_specific_text() {
+    fn genuine_events_give_their_kind_and_amount() {
         let sender = Keys::generate();
         let me = Keys::generate();
         let expected = [
@@ -210,7 +201,6 @@ mod tests {
                 &wrap(envelope(t as u8, &sender, 't'), &sender, &me),
                 NET,
             );
-            assert!(p.specific, "type {t}");
             assert_eq!((p.kind, p.amount), (Some(kind), amount));
         }
     }

@@ -53,7 +53,6 @@ pub struct AppState {
     purse: Arc<purse::Purse<wallet::Wallet>>,
     db: Arc<Database>,
     cfg: AppStateConfig,
-    mnemonics: std::sync::RwLock<HashMap<String, bip39::Mnemonic>>,
     btc_cl: Arc<external::bitcoin::BitcoinClient>,
 }
 
@@ -63,7 +62,7 @@ impl AppState {
     pub const MELT_THRESHOLD_SAT: u64 = 546;
 
     pub async fn initialize(cfg: AppStateConfig) -> Result<Self> {
-        let appstate = Self::open(cfg).await?;
+        let appstate = Self::open(cfg, None).await?;
         for wallet_id in appstate.get_purse().ids().await {
             let wallet = appstate.get_wallet(&wallet_id).await?;
             // start nostr event listener after initialization
@@ -72,7 +71,7 @@ impl AppState {
         Ok(appstate)
     }
 
-    pub async fn open(mut cfg: AppStateConfig) -> Result<Self> {
+    pub async fn open(cfg: AppStateConfig, deadline: Option<tokio::time::Instant>) -> Result<Self> {
         init_crypto_provider();
         tracing::debug!("Initializing API");
 
@@ -92,15 +91,14 @@ impl AppState {
         let mut appstate = Self {
             purse: Arc::new(purse),
             db,
-            mnemonics: std::sync::RwLock::new(std::mem::take(&mut cfg.mnemonics)),
             cfg,
             btc_cl,
         };
-        appstate.load_wallets().await?;
+        appstate.load_wallets(deadline).await?;
         Ok(appstate)
     }
 
-    async fn load_wallets(&mut self) -> Result<()> {
+    async fn load_wallets(&mut self, deadline: Option<tokio::time::Instant>) -> Result<()> {
         tracing::debug!("AppState::load_wallets()");
 
         let purse = self.get_purse();
@@ -109,8 +107,10 @@ impl AppState {
         for wid in w_ids.iter() {
             tracing::debug!("Loading wallet with id: {wid}");
             let mut w_cfg = purse.load_wallet_config(wid).await?;
-            let mnemonic = self.wallet_mnemonic(wid)?;
-            let seed = seed_from_mnemonic(&mnemonic);
+            let Some(mnemonic) = self.cfg.mnemonics.get(wid) else {
+                return Err(Error::MnemonicNotFound(wid.to_owned()));
+            };
+            let seed = seed_from_mnemonic(mnemonic);
             let keypair = keypair_from_seed(seed);
 
             let client = HttpClientExt::new(w_cfg.mint.clone(), self.cfg.mint_timeouts);
@@ -118,47 +118,54 @@ impl AppState {
                 Arc::new(nostr::Client::new(&keypair, w_cfg.nostr_relays.clone()).await?);
 
             // Attempt to fetch clowder id/betas/keyset infos and fall back to saved ones
-            match client.get_clowder_id().await {
-                Ok(cid) => {
-                    w_cfg.clowder_id = cid;
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Could not fetch clowder_id while loading wallets - falling back to config {}: {e}",
-                        &w_cfg.clowder_id.to_string()
-                    );
-                }
+            let refresh = async {
+                match client.get_clowder_id().await {
+                    Ok(cid) => {
+                        w_cfg.clowder_id = cid;
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "Could not fetch clowder_id while loading wallets - falling back to config {}: {e}",
+                            &w_cfg.clowder_id.to_string()
+                        );
+                    }
+                };
+                match client.get_mint_keysets().await {
+                    Ok(ks) => {
+                        w_cfg.mint_keyset_infos = ks.into_iter().map(|k| (k.id, k)).collect();
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "Could not fetch mint keysets while loading wallets - falling back to config {:?}: {e}",
+                            &w_cfg.mint_keyset_infos
+                        );
+                    }
+                };
+                match client.get_clowder_betas().await {
+                    Ok(betas) => {
+                        w_cfg.betas = betas
+                            .into_iter()
+                            .filter(|b| b.clowder_id != w_cfg.clowder_id)
+                            .map(|b| b.url)
+                            .collect();
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "Could not fetch betas while loading wallets - falling back to config {:?}: {e}",
+                            &w_cfg
+                                .betas
+                                .iter()
+                                .map(|b| b.to_string())
+                                .collect::<Vec<String>>()
+                        );
+                    }
+                };
             };
-            match client.get_mint_keysets().await {
-                Ok(ks) => {
-                    w_cfg.mint_keyset_infos = ks.into_iter().map(|k| (k.id, k)).collect();
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Could not fetch mint keysets while loading wallets - falling back to config {:?}: {e}",
-                        &w_cfg.mint_keyset_infos
-                    );
-                }
-            };
-            match client.get_clowder_betas().await {
-                Ok(betas) => {
-                    w_cfg.betas = betas
-                        .into_iter()
-                        .filter(|b| b.clowder_id != w_cfg.clowder_id)
-                        .map(|b| b.url)
-                        .collect();
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Could not fetch betas while loading wallets - falling back to config {:?}: {e}",
-                        &w_cfg
-                            .betas
-                            .iter()
-                            .map(|b| b.to_string())
-                            .collect::<Vec<String>>()
-                    );
-                }
-            };
+            if wallet::within(deadline, refresh).await.is_none() {
+                tracing::warn!(
+                    "Could not refresh wallet {wid} from its mint in time - falling back to config"
+                );
+            }
 
             let network = w_cfg.network;
             let wallet = build_wallet(
@@ -230,7 +237,6 @@ impl AppState {
 
         self.validate_add_wallet(&cfg).await?;
         let network = cfg.network;
-        let mnemonic = cfg.mnemonic.clone();
         let wallet = create_new_wallet(
             cfg,
             AppState::DB_VERSION,
@@ -243,7 +249,6 @@ impl AppState {
         .await?;
 
         let id = purse.add_wallet(wallet.clone()).await?;
-        self.remember_mnemonic(&id, mnemonic);
         // start nostr event listener after initialization
         wallet.read().await.start_nostr_listener(None).await;
 
@@ -260,7 +265,6 @@ impl AppState {
 
         let network = cfg.network;
         self.validate_add_wallet(&cfg).await?;
-        let mnemonic = cfg.mnemonic.clone();
         let wallet = create_new_wallet(
             cfg,
             AppState::DB_VERSION,
@@ -274,7 +278,6 @@ impl AppState {
         let summary = wallet.read().await.restore_local_proofs().await?;
 
         let id = purse.add_wallet(wallet.clone()).await?;
-        self.remember_mnemonic(&id, mnemonic);
         // start nostr event listener after initialization
         wallet.read().await.start_nostr_listener(None).await;
         tracing::debug!("Wallet restored successfully: {summary:?}");
@@ -305,10 +308,6 @@ impl AppState {
         tracing::debug!("delete wallet {wallet_id}");
         let purse = self.get_purse();
         purse.delete_wallet(&wallet_id).await?;
-        self.mnemonics
-            .write()
-            .expect("mnemonics lock")
-            .remove(&wallet_id);
         Ok(())
     }
 
@@ -1160,30 +1159,6 @@ impl AppState {
         }
     }
 
-    pub fn wallet_nostr_secret_key(
-        &self,
-        wallet_id: &str,
-    ) -> Result<bitcoin::secp256k1::SecretKey> {
-        let mnemonic = self.wallet_mnemonic(wallet_id)?;
-        Ok(keypair_from_mnemonic(&mnemonic).secret_key())
-    }
-
-    fn wallet_mnemonic(&self, wallet_id: &str) -> Result<bip39::Mnemonic> {
-        self.mnemonics
-            .read()
-            .expect("mnemonics lock")
-            .get(wallet_id)
-            .cloned()
-            .ok_or_else(|| Error::MnemonicNotFound(wallet_id.to_owned()))
-    }
-
-    fn remember_mnemonic(&self, wallet_id: &str, mnemonic: bip39::Mnemonic) {
-        self.mnemonics
-            .write()
-            .expect("mnemonics lock")
-            .insert(wallet_id.to_owned(), mnemonic);
-    }
-
     // Retries the reclaim of the wallet's Nostr events whose earlier reclaim failed
     pub async fn wallet_retry_push_reclaims(&self, wallet_id: String) -> Result<usize> {
         tracing::debug!("wallet_retry_push_reclaims({wallet_id})");
@@ -1652,6 +1627,7 @@ async fn build_wallet(
 mod tests {
     use super::*;
     use crate::wallet::tests::RealProofs;
+    use bcr_wallet_persistence::PurseRepository;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
@@ -1662,7 +1638,6 @@ mod tests {
         Arc::new(AppState {
             purse,
             db: Arc::new(db),
-            mnemonics: Default::default(),
             cfg: AppStateConfig {
                 db_path,
                 mnemonics: HashMap::new(),
@@ -1673,6 +1648,42 @@ mod tests {
             },
             btc_cl: Arc::new(external::bitcoin::BitcoinClient::new(vec![])),
         })
+    }
+
+    #[tokio::test]
+    async fn open_stops_waiting_for_a_stalled_mint_at_the_deadline() {
+        let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mint = url::Url::parse(&format!("http://{}", stalled.local_addr().unwrap())).unwrap();
+        let stored = WalletConfig {
+            mint: mint.clone(),
+            betas: vec![mint],
+            ..purse::tests::wlt_cfg()
+        };
+        let db_path = std::env::temp_dir().join(format!("wallet-core-{}.redb", Uuid::new_v4()));
+        {
+            let db = Arc::new(create_db(&db_path).unwrap());
+            let (pursedb, _) = build_pursedbs(AppState::DB_VERSION, db).await.unwrap();
+            pursedb.store(stored.clone()).await.unwrap();
+        }
+        let (mnemonic, _) = generate_random_mnemonic(stored.network);
+        let cfg = AppStateConfig {
+            db_path: db_path.clone(),
+            mnemonics: HashMap::from([(stored.wallet_id.clone(), mnemonic.parse().unwrap())]),
+            swap_expiry: time::Duration::seconds(60),
+            esplora_base_urls: vec![],
+            mint_timeouts: Default::default(),
+            dev_mode: AtomicBool::new(false),
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+
+        let app = tokio::time::timeout(Duration::from_secs(5), AppState::open(cfg, Some(deadline)))
+            .await
+            .expect("open returns at the deadline")
+            .unwrap();
+
+        assert_eq!(app.get_purse().ids().await, vec![stored.wallet_id]);
+        app.shutdown().await;
+        std::fs::remove_file(db_path).unwrap();
     }
 
     #[tokio::test]

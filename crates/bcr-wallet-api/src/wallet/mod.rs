@@ -80,8 +80,8 @@ fn derived_tx_id(from: &[u8], purpose: &[u8]) -> Uuid {
 }
 
 fn catch_up_since(offset: nostr::types::Timestamp) -> nostr::types::Timestamp {
-    let start = offset.as_secs().saturating_sub(CATCH_UP_WINDOW_SECS);
-    nostr::types::Timestamp::from_secs(start.min(nostr::types::Timestamp::now().as_secs()))
+    let reached = offset.min(nostr::types::Timestamp::now()).as_secs();
+    nostr::types::Timestamp::from_secs(reached.saturating_sub(CATCH_UP_WINDOW_SECS))
 }
 
 pub type NostrReceiver = broadcast::Receiver<NostrWalletEvent>;
@@ -702,13 +702,10 @@ impl Wallet {
                 (None, self.nostr_repo.release_push_claim(id, owner).await)
             }
         };
-        match settled {
-            Ok(()) => item,
-            Err(e) => {
-                tracing::error!("Could not settle push claim {id}: {e}");
-                None
-            }
+        if let Err(e) = settled {
+            tracing::error!("Could not settle push claim {id}: {e}");
         }
+        item
     }
 
     async fn settle_outgoing_payment_request(
@@ -2540,12 +2537,19 @@ impl SyncRun {
     }
 
     async fn within<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
-        let Some(deadline) = self.deadline else {
-            return Some(work.await);
-        };
-        let out = tokio::time::timeout_at(deadline, work).await.ok();
+        let out = within(self.deadline, work).await;
         self.report.timed_out |= out.is_none();
         out
+    }
+}
+
+pub(crate) async fn within<T>(
+    deadline: Option<tokio::time::Instant>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, work).await.ok(),
+        None => Some(work.await),
     }
 }
 

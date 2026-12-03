@@ -128,6 +128,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MnemonicRequest dco_decode_box_autoadd_mnemonic_request(dynamic raw);
 
   @protected
+  NostrSecretKeyForMnemonicRequest
+  dco_decode_box_autoadd_nostr_secret_key_for_mnemonic_request(dynamic raw);
+
+  @protected
   PushPreviewKind dco_decode_box_autoadd_push_preview_kind(dynamic raw);
 
   @protected
@@ -448,6 +452,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MnemonicResponse dco_decode_mnemonic_response(dynamic raw);
 
   @protected
+  NostrSecretKeyForMnemonicRequest
+  dco_decode_nostr_secret_key_for_mnemonic_request(dynamic raw);
+
+  @protected
+  NostrSecretKeyForMnemonicResponse
+  dco_decode_nostr_secret_key_for_mnemonic_response(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -712,11 +724,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletNodeIdResponse dco_decode_wallet_node_id_response(dynamic raw);
-
-  @protected
-  WalletNostrSecretKeyResponse dco_decode_wallet_nostr_secret_key_response(
-    dynamic raw,
-  );
 
   @protected
   WalletPayRequest dco_decode_wallet_pay_request(dynamic raw);
@@ -995,6 +1002,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MnemonicRequest sse_decode_box_autoadd_mnemonic_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NostrSecretKeyForMnemonicRequest
+  sse_decode_box_autoadd_nostr_secret_key_for_mnemonic_request(
     SseDeserializer deserializer,
   );
 
@@ -1421,6 +1434,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MnemonicResponse sse_decode_mnemonic_response(SseDeserializer deserializer);
 
   @protected
+  NostrSecretKeyForMnemonicRequest
+  sse_decode_nostr_secret_key_for_mnemonic_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  NostrSecretKeyForMnemonicResponse
+  sse_decode_nostr_secret_key_for_mnemonic_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -1745,11 +1770,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletNodeIdResponse sse_decode_wallet_node_id_response(
-    SseDeserializer deserializer,
-  );
-
-  @protected
-  WalletNostrSecretKeyResponse sse_decode_wallet_nostr_secret_key_response(
     SseDeserializer deserializer,
   );
 
@@ -2125,6 +2145,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_mnemonic_request(
     MnemonicRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_nostr_secret_key_for_mnemonic_request(
+    NostrSecretKeyForMnemonicRequest self,
     SseSerializer serializer,
   );
 
@@ -2621,6 +2647,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_nostr_secret_key_for_mnemonic_request(
+    NostrSecretKeyForMnemonicRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_nostr_secret_key_for_mnemonic_response(
+    NostrSecretKeyForMnemonicResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -3031,12 +3069,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_wallet_node_id_response(
     WalletNodeIdResponse self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_wallet_nostr_secret_key_response(
-    WalletNostrSecretKeyResponse self,
     SseSerializer serializer,
   );
 

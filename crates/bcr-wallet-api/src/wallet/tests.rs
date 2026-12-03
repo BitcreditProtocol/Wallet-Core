@@ -7191,9 +7191,10 @@ async fn handle_push_releases_the_claim_of_its_owner_when_reclaim_fails() {
 }
 
 #[test]
-fn catch_up_since_never_starts_after_now() {
-    let future = nostr::types::Timestamp::now() + 30 * 24 * 60 * 60;
-    assert!(catch_up_since(future) <= nostr::types::Timestamp::now());
+fn catch_up_since_covers_the_window_before_now() {
+    let now = nostr::types::Timestamp::now().as_secs();
+    let future = nostr::types::Timestamp::from_secs(now + 30 * 24 * 60 * 60);
+    assert!(catch_up_since(future).as_secs() <= now - CATCH_UP_WINDOW_SECS);
     assert_eq!(
         catch_up_since(nostr::types::Timestamp::from_secs(CATCH_UP_WINDOW_SECS + 5)).as_secs(),
         5

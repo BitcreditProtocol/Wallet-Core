@@ -1058,7 +1058,7 @@ mod tests {
         assert_eq!(classified.kind, kind);
         assert_eq!(classified.kind, oracle_kind);
         assert_eq!(
-            classified.claimed_sender,
+            classified.claim().map(|(sender, _)| sender),
             oracle_sender.as_ref().map(as_claimed)
         );
     }
@@ -1116,7 +1116,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-            assert_eq!(classified.claimed_sender, Some(as_claimed(&actor)));
+            assert_eq!(classified.claim(), Some((as_claimed(&actor), None)));
         }
     }
 
@@ -1197,7 +1197,6 @@ mod tests {
             &gift_wrap.as_json(),
             bitcoin::Network::Testnet,
         );
-        assert!(preview.specific);
         assert_eq!(preview.amount, Some(40));
         let request = envelope_content(bcr_wallet_core::event::Event::new_contact_payment_request(
             ContactPaymentRequestPayload::new(
