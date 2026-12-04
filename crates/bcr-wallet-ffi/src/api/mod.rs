@@ -91,17 +91,23 @@ pub struct WalletFfiConfig {
     pub dev_mode: bool,
 }
 
-fn parse_app_state_config(conf: WalletFfiConfig) -> AppStateConfig {
+fn parse_mnemonic(mnemonic: &str) -> Result<bip39::Mnemonic, WalletError> {
+    bip39::Mnemonic::from_str(mnemonic).map_err(|_| {
+        WalletError::bad_request(
+            "Not a valid bip39 mnemonic".to_owned(),
+            WalletErrorCode::InvalidMnemonic,
+        )
+    })
+}
+
+fn parse_app_state_config(conf: WalletFfiConfig) -> Result<AppStateConfig, WalletError> {
     let parsed_path =
         PathBuf::from_str(&conf.db_folder_path).expect("Not a valid file path for the database");
     let parsed_mnemonics: HashMap<String, bip39::Mnemonic> = conf
         .mnemonics
         .iter()
-        .map(|(k, v)| {
-            let mnemonic = bip39::Mnemonic::from_str(v).expect("Not a valid bip39 mnemonic");
-            (k.to_owned(), mnemonic)
-        })
-        .collect();
+        .map(|(k, v)| Ok((k.to_owned(), parse_mnemonic(v)?)))
+        .collect::<Result<_, WalletError>>()?;
     if conf.esplora_base_urls.is_empty() {
         panic!("Esplora base urls has to have at least one valid URL");
     }
@@ -110,14 +116,14 @@ fn parse_app_state_config(conf: WalletFfiConfig) -> AppStateConfig {
         .into_iter()
         .map(|u| url::Url::from_str(&u).expect("esplora base URLs have to be valid URLs"))
         .collect();
-    AppStateConfig {
+    Ok(AppStateConfig {
         db_path: parsed_path,
         mnemonics: parsed_mnemonics,
         swap_expiry: time::Duration::minutes(conf.swap_expiry_minutes as i64),
         esplora_base_urls: parsed_esplora_base_urls,
         dev_mode: conf.dev_mode.into(),
         mint_timeouts: Default::default(),
-    }
+    })
 }
 
 #[frb]
@@ -126,7 +132,7 @@ pub async fn init_wallet_ffi(conf: WalletFfiConfig) {
     let log_level = conf.log_level.clone();
     let job_interval_secs = conf.job_interval_secs;
     let job_initial_delay_secs = conf.job_initial_delay_secs;
-    let app_state_cfg = parse_app_state_config(conf);
+    let app_state_cfg = parse_app_state_config(conf).expect("Not a valid wallet configuration");
 
     let mut rt = WALLET_RUNTIME.lock().await;
 
@@ -259,8 +265,7 @@ fn init_panic_hook() {
 #[frb]
 pub async fn wallet_add(req: CreateWalletRequest) -> Result<AddWalletResponse, WalletError> {
     let parsed_url = url::Url::from_str(&req.default_mint_url).expect("Not a valid mint URL");
-    let parsed_mnemonic =
-        bip39::Mnemonic::from_str(&req.mnemonic).expect("Not a valid bip39 mnemonic");
+    let parsed_mnemonic = parse_mnemonic(&req.mnemonic)?;
     let parsed_nostr_relays: Vec<RelayUrl> = req
         .nostr_relays
         .into_iter()
@@ -292,8 +297,7 @@ pub async fn wallet_restore(
     req: CreateWalletRequest,
 ) -> Result<RestoreWalletResponse, WalletError> {
     let parsed_url = url::Url::from_str(&req.default_mint_url).expect("Not a valid mint URL");
-    let parsed_mnemonic =
-        bip39::Mnemonic::from_str(&req.mnemonic).expect("Not a valid bip39 mnemonic");
+    let parsed_mnemonic = parse_mnemonic(&req.mnemonic)?;
     let parsed_nostr_relays: Vec<RelayUrl> = req
         .nostr_relays
         .into_iter()
@@ -329,11 +333,10 @@ pub async fn wallet_delete(req: WalletRequest) -> Result<(), WalletError> {
 }
 
 #[frb]
-pub async fn handle_push(req: HandlePushRequest) -> Result<(), WalletError> {
+pub async fn handle_push(req: HandlePushRequest) -> Result<WalletSyncResponse, WalletError> {
     let payload = req.payload()?;
     let app_state = get_app_state().await;
-    app_state.handle_push(payload).await?;
-    Ok(())
+    Ok(app_state.handle_push(payload).await?.into())
 }
 
 #[frb]
@@ -347,29 +350,13 @@ pub async fn wallet_sync_once(req: WalletSyncRequest) -> Result<WalletSyncRespon
         }
         None => {
             let app_state =
-                AppState::open(parse_app_state_config(req.config), Some(deadline)).await?;
+                AppState::open(parse_app_state_config(req.config)?, Some(deadline)).await?;
             let report = app_state.sync_once(deadline).await;
             app_state.shutdown().await;
             report
         }
     };
-    Ok(WalletSyncResponse {
-        transactions: report
-            .transactions
-            .into_iter()
-            .map(|(id, ptype)| SyncedTransaction {
-                id: id.to_string(),
-                ptype: PaymentType::from(ptype),
-            })
-            .collect(),
-        payment_requests: report
-            .payment_requests
-            .into_iter()
-            .map(|id| id.to_string())
-            .collect(),
-        timed_out: report.timed_out,
-        failed_wallets: report.failed_wallets,
-    })
+    Ok(report.into())
 }
 
 #[frb]
@@ -404,12 +391,7 @@ pub fn decrypt_push_preview(req: DecryptPushPreviewRequest) -> PushPreviewRespon
 pub async fn nostr_secret_key_for_mnemonic(
     req: NostrSecretKeyForMnemonicRequest,
 ) -> Result<NostrSecretKeyForMnemonicResponse, WalletError> {
-    let parsed_mnemonic = bip39::Mnemonic::from_str(&req.mnemonic).map_err(|_| {
-        WalletError::bad_request(
-            "Not a valid bip39 mnemonic".to_owned(),
-            WalletErrorCode::InvalidMnemonic,
-        )
-    })?;
+    let parsed_mnemonic = parse_mnemonic(&req.mnemonic)?;
     let keypair = bcr_wallet_core::util::keypair_from_mnemonic(&parsed_mnemonic);
     Ok(NostrSecretKeyForMnemonicResponse {
         npub: keypair.x_only_public_key().0.to_string(),
@@ -1273,8 +1255,7 @@ pub async fn wallet_id_for_mnemonic_and_network(
     let parsed_network = bitcoin::Network::from_str(&req.bitcoin_network).expect(
         "Not a valid bitcoin network - use one of bitcoin, testnet, testnet4, signet, regtest",
     );
-    let parsed_mnemonic =
-        bip39::Mnemonic::from_str(&req.mnemonic).expect("Not a valid bip39 mnemonic");
+    let parsed_mnemonic = parse_mnemonic(&req.mnemonic)?;
     let wallet_id = bcr_wallet_api::get_wallet_id(&parsed_mnemonic, parsed_network);
     Ok(WalletIdForMnemonicAndNetworkResponse { wallet_id })
 }
@@ -1429,14 +1410,47 @@ pub struct WalletSyncRequest {
 pub struct SyncedTransaction {
     pub id: String,
     pub ptype: PaymentType,
+    pub event_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncedPaymentRequest {
+    pub id: String,
+    pub event_id: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct WalletSyncResponse {
     pub transactions: Vec<SyncedTransaction>,
-    pub payment_requests: Vec<String>,
+    pub payment_requests: Vec<SyncedPaymentRequest>,
     pub timed_out: bool,
     pub failed_wallets: Vec<String>,
+}
+
+impl From<bcr_wallet_api::SyncReport> for WalletSyncResponse {
+    fn from(report: bcr_wallet_api::SyncReport) -> Self {
+        Self {
+            transactions: report
+                .transactions
+                .into_iter()
+                .map(|(event_id, id, ptype)| SyncedTransaction {
+                    id: id.to_string(),
+                    ptype: PaymentType::from(ptype),
+                    event_id: event_id.to_hex(),
+                })
+                .collect(),
+            payment_requests: report
+                .payment_requests
+                .into_iter()
+                .map(|(event_id, id)| SyncedPaymentRequest {
+                    id: id.to_string(),
+                    event_id: event_id.to_hex(),
+                })
+                .collect(),
+            timed_out: report.timed_out,
+            failed_wallets: report.failed_wallets,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -3150,15 +3164,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn nostr_secret_key_for_an_invalid_mnemonic_is_a_bad_request() {
-        let err = nostr_secret_key_for_mnemonic(NostrSecretKeyForMnemonicRequest {
-            mnemonic: "not a mnemonic".to_owned(),
-        })
-        .await
-        .err()
-        .unwrap();
-        assert!(matches!(err.kind, WalletErrorKind::BadRequest));
-        assert!(matches!(err.code, WalletErrorCode::InvalidMnemonic));
+    async fn an_invalid_mnemonic_is_a_bad_request() {
+        let mnemonic = "not a mnemonic".to_owned();
+        let create = || CreateWalletRequest {
+            name: "wallet".to_owned(),
+            default_mint_url: "https://mint.example".to_owned(),
+            bitcoin_network: "testnet".to_owned(),
+            mnemonic: mnemonic.clone(),
+            nostr_relays: vec![],
+        };
+        let errors = [
+            wallet_add(create()).await.err(),
+            wallet_restore(create()).await.err(),
+            wallet_id_for_mnemonic_and_network(WalletIdForMnemonicAndNetworkRequest {
+                bitcoin_network: "testnet".to_owned(),
+                mnemonic: mnemonic.clone(),
+            })
+            .await
+            .err(),
+            nostr_secret_key_for_mnemonic(NostrSecretKeyForMnemonicRequest {
+                mnemonic: mnemonic.clone(),
+            })
+            .await
+            .err(),
+        ];
+        for err in errors {
+            let err = err.unwrap();
+            assert!(matches!(err.kind, WalletErrorKind::BadRequest));
+            assert!(matches!(err.code, WalletErrorCode::InvalidMnemonic));
+        }
     }
 
     #[tokio::test]
@@ -3178,7 +3212,7 @@ mod tests {
             },
             timeout_secs: 1,
         };
-        let running = AppState::initialize(parse_app_state_config(req.config.clone()))
+        let running = AppState::initialize(parse_app_state_config(req.config.clone()).unwrap())
             .await
             .unwrap();
         WALLET_RUNTIME.lock().await.app_state = Some(Arc::new(running));
@@ -3189,8 +3223,17 @@ mod tests {
         Arc::into_inner(running).unwrap().shutdown().await;
         assert!(live.is_ok());
 
-        let (first, second) = tokio::join!(wallet_sync_once(req.clone()), wallet_sync_once(req));
+        let (first, second) =
+            tokio::join!(wallet_sync_once(req.clone()), wallet_sync_once(req.clone()));
         assert!(first.is_ok() && second.is_ok());
+
+        let mut invalid = req;
+        invalid
+            .config
+            .mnemonics
+            .insert("wallet".into(), "not a mnemonic".into());
+        let err = wallet_sync_once(invalid).await.err().unwrap();
+        assert!(matches!(err.code, WalletErrorCode::InvalidMnemonic));
         std::fs::remove_dir_all(dir).ok();
     }
 }

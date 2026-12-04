@@ -156,6 +156,7 @@ fn migrate_commitment_table_to_envelope_and_encryption(
             wallet_key: c.wallet_key,
             premints: premints_from_storage(c.premints),
             input_proofs: Vec::new(),
+            transaction: None,
         };
         let stored_commitment_v1 = pocket::to_stored_commitment_v1(record, keys.to_owned())?;
 
@@ -929,7 +930,9 @@ mod tests {
             StoredCommitment::V1(payload) => {
                 assert!(!payload.ciphertext.is_empty());
             }
-            StoredCommitment::V2(_) => panic!("migration 0001 writes V1 commitments"),
+            StoredCommitment::V2(_) | StoredCommitment::V3(_) => {
+                panic!("migration 0001 writes V1 commitments")
+            }
         }
     }
 

@@ -416,6 +416,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<SyncedPaymentRequest> dco_decode_list_synced_payment_request(
+    dynamic raw,
+  );
+
+  @protected
   List<SyncedTransaction> dco_decode_list_synced_transaction(dynamic raw);
 
   @protected
@@ -533,6 +538,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusResponse dco_decode_status_response(dynamic raw);
+
+  @protected
+  SyncedPaymentRequest dco_decode_synced_payment_request(dynamic raw);
 
   @protected
   SyncedTransaction dco_decode_synced_transaction(dynamic raw);
@@ -1384,6 +1392,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SyncedPaymentRequest> sse_decode_list_synced_payment_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SyncedTransaction> sse_decode_list_synced_transaction(
     SseDeserializer deserializer,
   );
@@ -1539,6 +1552,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatusResponse sse_decode_status_response(SseDeserializer deserializer);
+
+  @protected
+  SyncedPaymentRequest sse_decode_synced_payment_request(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SyncedTransaction sse_decode_synced_transaction(SseDeserializer deserializer);
@@ -2581,6 +2599,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_synced_payment_request(
+    List<SyncedPaymentRequest> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_synced_transaction(
     List<SyncedTransaction> self,
     SseSerializer serializer,
@@ -2778,6 +2802,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_status_response(
     StatusResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_synced_payment_request(
+    SyncedPaymentRequest self,
     SseSerializer serializer,
   );
 

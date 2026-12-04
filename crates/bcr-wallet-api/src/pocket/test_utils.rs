@@ -45,6 +45,7 @@ pub mod tests {
         SwapConfig {
             expiry: time::Duration::seconds(600),
             alpha_pk: secp256k1::PublicKey::from_keypair(&keypair),
+            transaction: None,
         }
     }
 
@@ -226,7 +227,7 @@ pub mod tests {
                 &self,
                 tstamp: u64,
                 client: Arc<dyn ClowderMintConnector>,
-            ) -> Result<()>;
+            ) -> Result<Vec<(bcr_wallet_core::types::Transaction, bitcoin::secp256k1::schnorr::Signature)>>;
             async fn protest_mint(
                 &self,
                 qid: Uuid,

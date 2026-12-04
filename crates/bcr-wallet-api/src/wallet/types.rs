@@ -4,15 +4,16 @@ use bcr_common::{
     ecash,
     wire::common as wire_common,
 };
-use bcr_wallet_core::types::TransactionFees;
+use bcr_wallet_core::types::{Transaction, TransactionFees};
 use bitcoin::secp256k1;
-use nostr::types::RelayUrl;
+use nostr::{event::EventId, types::RelayUrl};
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
 pub struct SwapConfig {
     pub expiry: time::Duration,
     pub alpha_pk: secp256k1::PublicKey,
+    pub transaction: Option<Transaction>,
 }
 
 #[derive(Debug, Clone)]
@@ -75,8 +76,8 @@ pub enum SyncedItem {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncReport {
-    pub transactions: Vec<(Uuid, bcr_wallet_core::types::PaymentType)>,
-    pub payment_requests: Vec<Uuid>,
+    pub transactions: Vec<(EventId, Uuid, bcr_wallet_core::types::PaymentType)>,
+    pub payment_requests: Vec<(EventId, Uuid)>,
     pub timed_out: bool,
     pub failed_wallets: Vec<String>,
 }
@@ -90,12 +91,12 @@ impl SyncReport {
         self
     }
 
-    pub fn push(&mut self, item: SyncedItem) {
+    pub fn push(&mut self, event_id: EventId, item: SyncedItem) {
         match item {
             SyncedItem::Transaction { id, payment_type } => {
-                self.transactions.push((id, payment_type))
+                self.transactions.push((event_id, id, payment_type))
             }
-            SyncedItem::PaymentRequest { id } => self.payment_requests.push(id),
+            SyncedItem::PaymentRequest { id } => self.payment_requests.push((event_id, id)),
         }
     }
 }

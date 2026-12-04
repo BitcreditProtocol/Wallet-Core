@@ -550,7 +550,7 @@ impl Wallet {
             .await?)
     }
 
-    pub async fn handle_push(&self, event_id: EventId) -> Result<()> {
+    pub async fn handle_push(&self, event_id: EventId) -> Result<SyncReport> {
         let id = event_id.to_hex();
         self.nostr_repo.record_push_receipt(&id).await?;
         let since = catch_up_since(self.nostr_repo.current_offset().await?);
@@ -562,14 +562,21 @@ impl Wallet {
                 tracing::warn!("Could not reclaim pushed event {id}, catching up: {e}");
                 Vec::new()
             });
-        let missed = self.catch_up(since, &mut run).await?;
+        let missed = match self.catch_up(since, &mut run).await {
+            Err(e) if named.contains(&event_id) => {
+                tracing::warn!("Reclaimed pushed event {id}, catching up failed: {e}");
+                run.report.failed_wallets.push(self.id.clone());
+                Vec::new()
+            }
+            missed => missed?,
+        };
         if !named.contains(&event_id) && !missed.contains(&event_id) {
             let claim = self.nostr_repo.push_claim(&id).await?;
             if !claim.is_some_and(|c| c.completed_at.is_some()) {
                 return Err(Error::PushedEventNotFound(event_id));
             }
         }
-        Ok(())
+        Ok(run.into_report())
     }
 
     pub async fn shutdown(&self) {
@@ -667,7 +674,7 @@ impl Wallet {
                     .reclaim_claimed(&id, owner, Some(event.created_at), evt)
                     .await;
                 if let Some(item) = item {
-                    run.report.push(item);
+                    run.report.push(event.id, item);
                 }
             }
             _ => self.nostr_repo.complete_push_claim(&id, None).await?,
@@ -1095,6 +1102,7 @@ impl Wallet {
         SwapConfig {
             expiry: self.swap_expiry,
             alpha_pk: self.clowder_id,
+            transaction: None,
         }
     }
 
@@ -1748,7 +1756,14 @@ impl Wallet {
                 }
                 id
             }
-            None => Uuid::new_v4(),
+            None => {
+                let mut ys = Vec::with_capacity(proofs.len());
+                for proof in &proofs {
+                    ys.push(proof.y()?.to_bytes());
+                }
+                ys.sort_unstable();
+                derived_tx_id(&ys.concat(), b"receive")
+            }
         };
         let initial_amount = proofs.total_amount()?;
         let mut proofs = proofs;
@@ -1824,40 +1839,18 @@ impl Wallet {
             local_alpha_keysets_info
         };
 
-        let (stored_amount, ys, commitment) = self
-            .debit
-            .receive_proofs(
-                self.client.clone(),
-                alpha_keysets_info,
-                proofs,
-                self.swap_config(),
-            )
-            .await?;
-        if let Some(hash_lock) = exchange_hash_lock
-            && let Err(e) = self.debit.delete_exchange_record(hash_lock).await
-        {
-            tracing::warn!("Could not delete exchange record after storing its proofs: {e}");
-        }
-        let fee = if initial_amount > stored_amount {
-            initial_amount - stored_amount
-        } else {
-            Amount::ZERO
-        };
         let tx = Transaction {
             id: tx_id,
             mint_url: to_mint_url(self.client.mint_url()),
             direction: TransactionDirection::Incoming,
-            fees: TransactionFees {
-                swap: fee,
-                ..Default::default()
-            },
+            fees: TransactionFees::default(),
             amount: initial_amount,
             memo,
             tstamp,
             unit,
             payment_type,
             status,
-            ys,
+            ys: vec![],
             quote_id: None,
             contact_node_id,
             payment_request_id,
@@ -1865,7 +1858,26 @@ impl Wallet {
             btc_tx_id: None,
             linked_txs: vec![],
         };
-        let txid = self.store_tx(tx).await?;
+        let (stored_amount, ys, commitment) = self
+            .debit
+            .receive_proofs(
+                self.client.clone(),
+                alpha_keysets_info,
+                proofs,
+                SwapConfig {
+                    transaction: Some(tx.clone()),
+                    ..self.swap_config()
+                },
+            )
+            .await?;
+        if let Some(hash_lock) = exchange_hash_lock
+            && let Err(e) = self.debit.delete_exchange_record(hash_lock).await
+        {
+            tracing::warn!("Could not delete exchange record after storing its proofs: {e}");
+        }
+        let txid = self
+            .store_tx(crate::pocket::received(tx, ys, stored_amount))
+            .await?;
         if let Some(commitment) = commitment {
             self.debit.delete_swap_commitment(commitment).await;
         }
