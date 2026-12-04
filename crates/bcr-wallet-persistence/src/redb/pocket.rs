@@ -2,6 +2,7 @@ use crate::{
     ExchangeRecord, MigrationJournalEntry, MigrationJournalHeader, MigrationJournalRepository,
     MigrationJournalState, PocketRepository, SwapCommitmentRecord,
     error::{Error, Result},
+    redb::transaction::StoredTransactionPayloadV2,
 };
 use async_trait::async_trait;
 use bcr_common::wire::borsh::{
@@ -156,6 +157,7 @@ pub(super) fn from_stored_foreign_mint_proof_v1(
 pub(super) enum StoredCommitment {
     V1(EncryptedCommitmentPayloadV1),
     V2(EncryptedCommitmentPayloadV1),
+    V3(EncryptedCommitmentPayloadV1),
 }
 
 #[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
@@ -201,6 +203,12 @@ pub(super) struct StoredCommitmentPayloadV2 {
     input_proofs: Vec<StoredProofPayloadV1>,
 }
 
+#[derive(Debug, Clone, BorshSerialize, BorshDeserialize)]
+pub(super) struct StoredCommitmentPayloadV3 {
+    base: StoredCommitmentPayloadV2,
+    transaction: Option<StoredTransactionPayloadV2>,
+}
+
 impl std::convert::From<SwapCommitmentRecord> for StoredCommitmentPayloadV1 {
     fn from(record: SwapCommitmentRecord) -> Self {
         StoredCommitmentPayloadV1 {
@@ -228,7 +236,7 @@ pub(super) fn to_stored_commitment_v1(
     }))
 }
 
-pub(super) fn to_stored_commitment_v2(
+pub(super) fn to_stored_commitment_v3(
     mut record: SwapCommitmentRecord,
     keys: bitcoin::secp256k1::Keypair,
 ) -> Result<StoredCommitment> {
@@ -236,13 +244,17 @@ pub(super) fn to_stored_commitment_v2(
         .into_iter()
         .map(StoredProofPayloadV1::from)
         .collect();
-    let payload = StoredCommitmentPayloadV2 {
-        base: record.into(),
-        input_proofs,
+    let transaction = record.transaction.take().map(Into::into);
+    let payload = StoredCommitmentPayloadV3 {
+        base: StoredCommitmentPayloadV2 {
+            base: record.into(),
+            input_proofs,
+        },
+        transaction,
     };
     let encoded = borsh::to_vec(&payload).map_err(|e| Error::BorshSerialization(e.to_string()))?;
     let encrypted = crypto::encrypt_ecies(&encoded, &keys.public_key())?;
-    Ok(StoredCommitment::V2(EncryptedCommitmentPayloadV1 {
+    Ok(StoredCommitment::V3(EncryptedCommitmentPayloadV1 {
         ciphertext: encrypted,
     }))
 }
@@ -251,18 +263,24 @@ pub(super) fn from_stored_commitment(
     commitment: StoredCommitment,
     keys: bitcoin::secp256k1::Keypair,
 ) -> Result<SwapCommitmentRecord> {
-    let (StoredCommitment::V1(encrypted_payload) | StoredCommitment::V2(encrypted_payload)) =
-        &commitment;
+    let (StoredCommitment::V1(encrypted_payload)
+    | StoredCommitment::V2(encrypted_payload)
+    | StoredCommitment::V3(encrypted_payload)) = &commitment;
     let decrypted = crypto::decrypt_ecies(&encrypted_payload.ciphertext, &keys.secret_key())?;
     let decode_err = |e: std::io::Error| Error::BorshSerialization(e.to_string());
-    let (c, input_proofs) = match commitment {
+    let (c, input_proofs, transaction) = match commitment {
         StoredCommitment::V1(_) => (
             borsh::from_slice(&decrypted).map_err(decode_err)?,
             Vec::new(),
+            None,
         ),
         StoredCommitment::V2(_) => {
             let c: StoredCommitmentPayloadV2 = borsh::from_slice(&decrypted).map_err(decode_err)?;
-            (c.base, c.input_proofs)
+            (c.base, c.input_proofs, None)
+        }
+        StoredCommitment::V3(_) => {
+            let c: StoredCommitmentPayloadV3 = borsh::from_slice(&decrypted).map_err(decode_err)?;
+            (c.base.base, c.base.input_proofs, c.transaction)
         }
     };
 
@@ -278,6 +296,7 @@ pub(super) fn from_stored_commitment(
         wallet_key: c.wallet_key,
         premints: c.premints,
         input_proofs: input_proofs.into_iter().map(cdk00::Proof::from).collect(),
+        transaction: transaction.map(TryInto::try_into).transpose()?,
     })
 }
 
@@ -1029,7 +1048,7 @@ impl PocketDB {
         keys: bitcoin::secp256k1::Keypair,
     ) -> Result<()> {
         let commitment = record.commitment;
-        let entry = to_stored_commitment_v2(record, keys)?;
+        let entry = to_stored_commitment_v3(record, keys)?;
         let write_txn = db.begin_write()?;
 
         {
@@ -2158,6 +2177,7 @@ mod tests {
             wallet_key,
             premints: HashMap::new(),
             input_proofs: vec![],
+            transaction: None,
         })
         .await
         .expect("store_commitment works");
@@ -2174,6 +2194,34 @@ mod tests {
             .await
             .expect("delete_commitment works");
         assert!(repo.load_commitment(sig).await.is_err());
+    }
+
+    #[test]
+    fn commitment_stored_before_it_carried_a_transaction_still_loads() {
+        let keys = secp256k1::Keypair::new_global(&mut bitcoin::secp256k1::rand::thread_rng());
+        let record = crate::SwapCommitmentRecord {
+            inputs: vec![],
+            outputs: vec![],
+            expiry: 1000u64,
+            commitment: cashu::SecretKey::generate().sign(&[0u8; 32]).unwrap(),
+            ephemeral_secret: secp256k1::SecretKey::from_keypair(&keys),
+            body_content: "test_content".to_string(),
+            wallet_key: cashu::PublicKey::from(secp256k1::PublicKey::from_keypair(&keys)),
+            premints: HashMap::new(),
+            input_proofs: vec![],
+            transaction: None,
+        };
+        let payload = StoredCommitmentPayloadV2 {
+            base: record.into(),
+            input_proofs: vec![],
+        };
+        let ciphertext =
+            crypto::encrypt_ecies(&borsh::to_vec(&payload).unwrap(), &keys.public_key()).unwrap();
+        let stored = StoredCommitment::V2(EncryptedCommitmentPayloadV1 { ciphertext });
+
+        let loaded = from_stored_commitment(stored, keys).unwrap();
+        assert_eq!(loaded.expiry, 1000u64);
+        assert!(loaded.transaction.is_none());
     }
 
     fn test_clowder_id() -> secp256k1::PublicKey {

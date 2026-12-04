@@ -429,6 +429,7 @@ pub(crate) async fn commit_swap(
             wallet_key: commit_result.wallet_key,
             premints,
             input_proofs: inputs.clone(),
+            transaction: swap_config.transaction.clone(),
         })
         .await?;
     }
@@ -499,6 +500,16 @@ async fn resume_stored(
     }
     db.delete_commitment(commitment).await?;
     Ok(None)
+}
+
+pub(crate) fn received(
+    mut tx: bcr_wallet_core::types::Transaction,
+    ys: Vec<cdk01::PublicKey>,
+    cashed_in: Amount,
+) -> bcr_wallet_core::types::Transaction {
+    tx.fees.swap = tx.amount.checked_sub(cashed_in).unwrap_or(Amount::ZERO);
+    tx.ys = ys;
+    tx
 }
 
 pub(crate) async fn delete_swap_commitment(

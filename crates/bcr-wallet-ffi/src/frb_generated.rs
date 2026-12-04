@@ -3716,6 +3716,18 @@ impl SseDecode for Vec<(String, String)> {
     }
 }
 
+impl SseDecode for Vec<crate::api::SyncedPaymentRequest> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::SyncedPaymentRequest>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::SyncedTransaction> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4179,14 +4191,28 @@ impl SseDecode for crate::api::StatusResponse {
     }
 }
 
+impl SseDecode for crate::api::SyncedPaymentRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_eventId = <String>::sse_decode(deserializer);
+        return crate::api::SyncedPaymentRequest {
+            id: var_id,
+            event_id: var_eventId,
+        };
+    }
+}
+
 impl SseDecode for crate::api::SyncedTransaction {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_ptype = <crate::api::PaymentType>::sse_decode(deserializer);
+        let mut var_eventId = <String>::sse_decode(deserializer);
         return crate::api::SyncedTransaction {
             id: var_id,
             ptype: var_ptype,
+            event_id: var_eventId,
         };
     }
 }
@@ -5367,7 +5393,8 @@ impl SseDecode for crate::api::WalletSyncResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_transactions = <Vec<crate::api::SyncedTransaction>>::sse_decode(deserializer);
-        let mut var_paymentRequests = <Vec<String>>::sse_decode(deserializer);
+        let mut var_paymentRequests =
+            <Vec<crate::api::SyncedPaymentRequest>>::sse_decode(deserializer);
         let mut var_timedOut = <bool>::sse_decode(deserializer);
         let mut var_failedWallets = <Vec<String>>::sse_decode(deserializer);
         return crate::api::WalletSyncResponse {
@@ -6466,11 +6493,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::StatusResponse> for crate::ap
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::SyncedPaymentRequest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.event_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::SyncedPaymentRequest
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::SyncedPaymentRequest>
+    for crate::api::SyncedPaymentRequest
+{
+    fn into_into_dart(self) -> crate::api::SyncedPaymentRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::SyncedTransaction {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.id.into_into_dart().into_dart(),
             self.ptype.into_into_dart().into_dart(),
+            self.event_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8721,6 +8770,16 @@ impl SseEncode for Vec<(String, String)> {
     }
 }
 
+impl SseEncode for Vec<crate::api::SyncedPaymentRequest> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::SyncedPaymentRequest>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::SyncedTransaction> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -9111,11 +9170,20 @@ impl SseEncode for crate::api::StatusResponse {
     }
 }
 
+impl SseEncode for crate::api::SyncedPaymentRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.event_id, serializer);
+    }
+}
+
 impl SseEncode for crate::api::SyncedTransaction {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
         <crate::api::PaymentType>::sse_encode(self.ptype, serializer);
+        <String>::sse_encode(self.event_id, serializer);
     }
 }
 
@@ -9997,7 +10065,7 @@ impl SseEncode for crate::api::WalletSyncResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::SyncedTransaction>>::sse_encode(self.transactions, serializer);
-        <Vec<String>>::sse_encode(self.payment_requests, serializer);
+        <Vec<crate::api::SyncedPaymentRequest>>::sse_encode(self.payment_requests, serializer);
         <bool>::sse_encode(self.timed_out, serializer);
         <Vec<String>>::sse_encode(self.failed_wallets, serializer);
     }

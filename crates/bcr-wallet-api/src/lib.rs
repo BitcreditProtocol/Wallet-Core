@@ -1119,9 +1119,11 @@ impl AppState {
     pub async fn handle_push(
         &self,
         payload: bcr_wallet_transport::push::PushPayload,
-    ) -> Result<()> {
+    ) -> Result<SyncReport> {
         tracing::debug!("handle_push({})", payload.event_id);
-        let mut handled = Err(Error::WalletNotFound(payload.recipient.to_hex()));
+        let mut handled: Result<SyncReport> =
+            Err(Error::WalletNotFound(payload.recipient.to_hex()));
+        let mut failed_wallets = Vec::new();
         for wallet_id in self
             .get_purse()
             .wallet_ids_by_npub(&payload.recipient)
@@ -1131,11 +1133,19 @@ impl AppState {
                 Ok(wallet) => wallet.read().await.handle_push(payload.event_id).await,
                 Err(e) => Err(e),
             };
-            if handled.is_err() {
-                handled = result;
+            if result.is_err() {
+                failed_wallets.push(wallet_id);
             }
+            handled = match (handled, result) {
+                (Ok(report), Ok(more)) => Ok(report.merge(more)),
+                (Ok(report), Err(_)) => Ok(report),
+                (Err(_), result) => result,
+            };
         }
-        handled
+        handled.map(|mut report| {
+            report.failed_wallets.extend(failed_wallets);
+            report
+        })
     }
 
     pub async fn sync_once(&self, deadline: tokio::time::Instant) -> SyncReport {

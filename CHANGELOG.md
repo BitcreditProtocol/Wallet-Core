@@ -14,13 +14,16 @@
 * Add push notification support (breaking DB change)
     * Add endpoints `wallet_register_push_token` and `wallet_unregister_push_token` with `WalletPushTokenRequest` as input
     * Add endpoint `handle_push` with `HandlePushRequest` as input, fails with `InvalidEventId` or `PushedEventNotFound`
-    * Add endpoint `wallet_sync_once` with `WalletSyncRequest` as input, returns the created transactions and payment requests, works without an initialized wallet runtime
+    * Add endpoint `wallet_sync_once` with `WalletSyncRequest` as input, works without an initialized wallet runtime
+    * Both return a `WalletSyncResponse` with the created transactions and payment requests, each with the `event_id` of its gift wrap, and the `failed_wallets` they could not fully sync
     * Add endpoints `decrypt_push_preview` and `nostr_secret_key_for_mnemonic` and the `bcr-wallet-push` crate for the iOS notification extension (`build_preview.sh ios`)
     * Never share the Nostr key together with the database file, it also encrypts the stored proofs
     * A gift wrap is reclaimed once across push, listener and catch-up, `run_jobs` retries a failed reclaim
 * Catch-up covers the last 7 days of gift wraps, an undecodable gift wrap no longer advances the Nostr offset
 * A Nostr fetch that no relay answered fails with `Error::Network` instead of returning no events
-* A repeated reclaim or receive no longer duplicates or overwrites its transaction
+* A repeated reclaim or receive no longer duplicates or overwrites its transaction, a retried token receive keeps its transaction id
+* `wallet_check_pending_commitments` stores the transaction of an interrupted receive it recovers (DB change, no migration needed: adds `StoredCommitment::V3`)
+* `wallet_add`, `wallet_restore`, `wallet_id_for_mnemonic_and_network` and `wallet_sync_once` fail with `InvalidMnemonic` instead of panicking
 * `wallet_check_pending_melt_commitments` protests every melt commitment inside the protest window and deletes it only on `Resolved`
 
 # 0.9.17

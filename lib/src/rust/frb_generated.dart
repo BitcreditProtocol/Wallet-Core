@@ -113,7 +113,9 @@ abstract class RustLibApi extends BaseApi {
     required GetContactRequest req,
   });
 
-  Future<void> crateApiHandlePush({required HandlePushRequest req});
+  Future<WalletSyncResponse> crateApiHandlePush({
+    required HandlePushRequest req,
+  });
 
   Future<void> crateApiInitApp();
 
@@ -667,7 +669,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "get_contact", argNames: ["req"]);
 
   @override
-  Future<void> crateApiHandlePush({required HandlePushRequest req}) {
+  Future<WalletSyncResponse> crateApiHandlePush({
+    required HandlePushRequest req,
+  }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -681,7 +685,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_wallet_sync_response,
           decodeErrorData: sse_decode_wallet_error,
         ),
         constMeta: kCrateApiHandlePushConstMeta,
@@ -4128,6 +4132,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SyncedPaymentRequest> dco_decode_list_synced_payment_request(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_synced_payment_request)
+        .toList();
+  }
+
+  @protected
   List<SyncedTransaction> dco_decode_list_synced_transaction(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_synced_transaction).toList();
@@ -4461,14 +4475,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  SyncedTransaction dco_decode_synced_transaction(dynamic raw) {
+  SyncedPaymentRequest dco_decode_synced_payment_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
     if (arr.length != 2)
       throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return SyncedPaymentRequest(
+      id: dco_decode_String(arr[0]),
+      eventId: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  SyncedTransaction dco_decode_synced_transaction(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return SyncedTransaction(
       id: dco_decode_String(arr[0]),
       ptype: dco_decode_payment_type(arr[1]),
+      eventId: dco_decode_String(arr[2]),
     );
   }
 
@@ -5554,7 +5581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return WalletSyncResponse(
       transactions: dco_decode_list_synced_transaction(arr[0]),
-      paymentRequests: dco_decode_list_String(arr[1]),
+      paymentRequests: dco_decode_list_synced_payment_request(arr[1]),
       timedOut: dco_decode_bool(arr[2]),
       failedWallets: dco_decode_list_String(arr[3]),
     );
@@ -6617,6 +6644,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<SyncedPaymentRequest> sse_decode_list_synced_payment_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <SyncedPaymentRequest>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_synced_payment_request(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<SyncedTransaction> sse_decode_list_synced_transaction(
     SseDeserializer deserializer,
   ) {
@@ -7047,13 +7088,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  SyncedPaymentRequest sse_decode_synced_payment_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_eventId = sse_decode_String(deserializer);
+    return SyncedPaymentRequest(id: var_id, eventId: var_eventId);
+  }
+
+  @protected
   SyncedTransaction sse_decode_synced_transaction(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_ptype = sse_decode_payment_type(deserializer);
-    return SyncedTransaction(id: var_id, ptype: var_ptype);
+    var var_eventId = sse_decode_String(deserializer);
+    return SyncedTransaction(
+      id: var_id,
+      ptype: var_ptype,
+      eventId: var_eventId,
+    );
   }
 
   @protected
@@ -8147,7 +8203,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_transactions = sse_decode_list_synced_transaction(deserializer);
-    var var_paymentRequests = sse_decode_list_String(deserializer);
+    var var_paymentRequests = sse_decode_list_synced_payment_request(
+      deserializer,
+    );
     var var_timedOut = sse_decode_bool(deserializer);
     var var_failedWallets = sse_decode_list_String(deserializer);
     return WalletSyncResponse(
@@ -9210,6 +9268,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_synced_payment_request(
+    List<SyncedPaymentRequest> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_synced_payment_request(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_synced_transaction(
     List<SyncedTransaction> self,
     SseSerializer serializer,
@@ -9592,6 +9662,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_synced_payment_request(
+    SyncedPaymentRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.eventId, serializer);
+  }
+
+  @protected
   void sse_encode_synced_transaction(
     SyncedTransaction self,
     SseSerializer serializer,
@@ -9599,6 +9679,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_payment_type(self.ptype, serializer);
+    sse_encode_String(self.eventId, serializer);
   }
 
   @protected
@@ -10495,7 +10576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_synced_transaction(self.transactions, serializer);
-    sse_encode_list_String(self.paymentRequests, serializer);
+    sse_encode_list_synced_payment_request(self.paymentRequests, serializer);
     sse_encode_bool(self.timedOut, serializer);
     sse_encode_list_String(self.failedWallets, serializer);
   }

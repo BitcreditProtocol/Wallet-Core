@@ -23,7 +23,7 @@ use bcr_common::{
 };
 use bcr_wallet_core::types::{
     ForeignMintProof, ForeignMintProofReason, MeltSummary, MintSummary, Seed, SendSummary,
-    TransactionFees,
+    Transaction, TransactionFees,
 };
 use bcr_wallet_persistence::{
     ExchangeRecord, MeltCommitmentRecord, MintMeltRepository, PocketRepository,
@@ -103,7 +103,7 @@ pub trait DebitPocketApi: super::PocketApi {
         &self,
         tstamp: u64,
         client: Arc<dyn ClowderMintConnector>,
-    ) -> Result<()>;
+    ) -> Result<Vec<(Transaction, bitcoin::secp256k1::schnorr::Signature)>>;
     async fn protest_swap(
         &self,
         commitment_sig: bitcoin::secp256k1::schnorr::Signature,
@@ -387,10 +387,13 @@ impl Pocket {
 
     async fn recover_commitment(
         &self,
-        record: bcr_wallet_persistence::SwapCommitmentRecord,
+        mut record: bcr_wallet_persistence::SwapCommitmentRecord,
         client: Arc<dyn ClowderMintConnector>,
-    ) -> Result<()> {
+    ) -> Result<Option<Transaction>> {
         let commitment = record.commitment;
+        let receive = record.transaction.take();
+        let ys = record.inputs.clone();
+        let committed = sum_amounts(record.outputs.iter().map(|output| output.amount))?;
         let proofs = self.committed_proofs(&record).await;
         let protestable = !proofs.is_empty();
         if let Some((signatures, premints)) =
@@ -400,21 +403,73 @@ impl Pocket {
             for proof in super::unblind_by_keyset(&premints, signatures, &keysets)? {
                 self.pdb.store_new(proof).await?;
             }
-            return Ok(self.pdb.delete_commitment(commitment).await?);
-        }
-        if !protestable {
+        } else if !protestable {
             tracing::warn!(
                 "Swap commitment {commitment} has no input proofs to protest and restored nothing - deleting record."
             );
-            return Ok(self.pdb.delete_commitment(commitment).await?);
+            self.pdb.delete_commitment(commitment).await?;
+            return Ok(None);
+        } else {
+            match self.protest_committed(commitment, client).await?.status {
+                wire_common::ProtestStatus::Resolved => {}
+                wire_common::ProtestStatus::Rabid => {
+                    self.pdb.delete_commitment(commitment).await?;
+                    return Ok(None);
+                }
+                wire_common::ProtestStatus::Offline => {
+                    return Err(Error::MintClientServiceUnavailable(format!(
+                        "swap protest for {commitment} is offline"
+                    )));
+                }
+            }
         }
-        let protest = self.protest_swap(commitment, client).await?;
-        match protest.status {
-            wire_common::ProtestStatus::Resolved => Ok(()),
-            wire_common::ProtestStatus::Rabid => Ok(self.pdb.delete_commitment(commitment).await?),
-            wire_common::ProtestStatus::Offline => Err(Error::MintClientServiceUnavailable(
-                format!("swap protest for {commitment} is offline"),
-            )),
+        if receive.is_none() {
+            self.pdb.delete_commitment(commitment).await?;
+        }
+        Ok(receive.map(|tx| super::received(tx, ys, committed)))
+    }
+
+    async fn protest_committed(
+        &self,
+        commitment_sig: bitcoin::secp256k1::schnorr::Signature,
+        alpha_client: Arc<dyn ClowderMintConnector>,
+    ) -> Result<ProtestResult> {
+        let record = self.pdb.load_commitment(commitment_sig).await?;
+        let proofs = self.committed_proofs(&record).await;
+        let response = super::post_swap_protest(
+            &record,
+            proofs,
+            &record.premints,
+            alpha_client.as_ref(),
+            self.beta.as_ref(),
+        )
+        .await?;
+
+        match response {
+            ProtestOutcome::Resolved(unblinded) => {
+                let (amount, ys) = self.store_minted_proofs(unblinded).await?;
+
+                tracing::info!("Swap protest resolved for {commitment_sig}, received {amount}");
+                Ok(ProtestResult {
+                    status: wire_common::ProtestStatus::Resolved,
+                    result: Some((amount, ys)),
+                })
+            }
+            ProtestOutcome::Rabid => {
+                tracing::warn!("Swap protest for {commitment_sig} returned rabid");
+                self.release_refused_inputs(&record.inputs).await;
+                Ok(ProtestResult {
+                    status: wire_common::ProtestStatus::Rabid,
+                    result: None,
+                })
+            }
+            ProtestOutcome::Offline => {
+                tracing::warn!("Swap protest for {commitment_sig} returned offline");
+                Ok(ProtestResult {
+                    status: wire_common::ProtestStatus::Offline,
+                    result: None,
+                })
+            }
         }
     }
 
@@ -1382,14 +1437,15 @@ impl DebitPocketApi for Pocket {
         &self,
         tstamp: u64,
         client: Arc<dyn ClowderMintConnector>,
-    ) -> Result<()> {
+    ) -> Result<Vec<(Transaction, bitcoin::secp256k1::schnorr::Signature)>> {
         let commitments = self.pdb.list_commitments().await?;
         tracing::debug!(
             "check pending commitments for {} entries",
             commitments.len()
         );
+        let mut received = Vec::new();
         if commitments.iter().all(|record| record.expiry >= tstamp) {
-            return Ok(());
+            return Ok(received);
         }
         let exchanges = self.pdb.list_exchange_records().await?;
         let mut lock_swaps = HashMap::new();
@@ -1417,13 +1473,16 @@ impl DebitPocketApi for Pocket {
                         "Swap commitment {commitment} expired at {} (now: {tstamp}) - recovering record.",
                         record.expiry,
                     );
-                    if let Err(e) = self.recover_commitment(record, client.clone()).await {
-                        tracing::error!("Recovering swap commitment {commitment} failed: {e}");
+                    match self.recover_commitment(record, client.clone()).await {
+                        Ok(tx) => received.extend(tx.map(|tx| (tx, commitment))),
+                        Err(e) => {
+                            tracing::error!("Recovering swap commitment {commitment} failed: {e}")
+                        }
                     }
                 }
             }
         }
-        Ok(())
+        Ok(received)
     }
 
     async fn protest_mint(
@@ -1494,45 +1553,11 @@ impl DebitPocketApi for Pocket {
         commitment_sig: bitcoin::secp256k1::schnorr::Signature,
         alpha_client: Arc<dyn ClowderMintConnector>,
     ) -> Result<ProtestResult> {
-        let record = self.pdb.load_commitment(commitment_sig).await?;
-        let proofs = self.committed_proofs(&record).await;
-        let response = super::post_swap_protest(
-            &record,
-            proofs,
-            &record.premints,
-            alpha_client.as_ref(),
-            self.beta.as_ref(),
-        )
-        .await?;
-
-        match response {
-            ProtestOutcome::Resolved(unblinded) => {
-                let (amount, ys) = self.store_minted_proofs(unblinded).await?;
-
-                self.pdb.delete_commitment(commitment_sig).await?;
-
-                tracing::info!("Swap protest resolved for {commitment_sig}, received {amount}");
-                Ok(ProtestResult {
-                    status: wire_common::ProtestStatus::Resolved,
-                    result: Some((amount, ys)),
-                })
-            }
-            ProtestOutcome::Rabid => {
-                tracing::warn!("Swap protest for {commitment_sig} returned rabid");
-                self.release_refused_inputs(&record.inputs).await;
-                Ok(ProtestResult {
-                    status: wire_common::ProtestStatus::Rabid,
-                    result: None,
-                })
-            }
-            ProtestOutcome::Offline => {
-                tracing::warn!("Swap protest for {commitment_sig} returned offline");
-                Ok(ProtestResult {
-                    status: wire_common::ProtestStatus::Offline,
-                    result: None,
-                })
-            }
+        let protest = self.protest_committed(commitment_sig, alpha_client).await?;
+        if matches!(protest.status, wire_common::ProtestStatus::Resolved) {
+            self.pdb.delete_commitment(commitment_sig).await?;
         }
+        Ok(protest)
     }
 
     async fn protest_melt(&self, quote_id: Uuid) -> Result<MeltProtestResult> {
@@ -2012,12 +2037,16 @@ mod tests {
 
         let connector: Arc<dyn ClowderMintConnector> = Arc::new(connector);
         let pocket = pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()));
+        let tx = receive_tx(Amount::from(24u64));
         pocket
             .receive_proofs(
                 connector.clone(),
                 &k_infos,
                 proofs.clone(),
-                test_swap_config(),
+                SwapConfig {
+                    transaction: Some(tx.clone()),
+                    ..test_swap_config()
+                },
             )
             .await
             .expect_err("the swap response is lost");
@@ -2027,7 +2056,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(cashed, Amount::from(24u64));
-        assert_eq!(pdb.list_commitments().await.unwrap().len(), 1);
+        let stored = pdb.list_commitments().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].transaction.as_ref().map(|tx| tx.id), Some(tx.id));
         pocket.delete_swap_commitment(commitment.unwrap()).await;
         assert!(pdb.list_commitments().await.unwrap().is_empty());
         let unspent = pdb.list_unspent().await.unwrap();
@@ -2238,6 +2269,28 @@ mod tests {
             .expect_err("lookup fails");
     }
 
+    fn receive_tx(amount: Amount) -> Transaction {
+        Transaction {
+            id: Uuid::new_v4(),
+            mint_url: cashu::MintUrl::from_str("https://mint.example").unwrap(),
+            direction: bcr_common::cdk_common::wallet::TransactionDirection::Incoming,
+            fees: TransactionFees::default(),
+            amount,
+            memo: None,
+            payment_type: bcr_wallet_core::types::PaymentType::Contact,
+            status: bcr_wallet_core::types::TransactionStatus::Settled,
+            tstamp: 123,
+            unit: CurrencyUnit::Sat,
+            ys: vec![],
+            quote_id: None,
+            payment_request_id: None,
+            btc_tx_id: None,
+            nostr_event_id: None,
+            contact_node_id: None,
+            linked_txs: vec![],
+        }
+    }
+
     fn expired_commitment(
         keyset: &ecash::MintKeySet,
         with_input_proofs: bool,
@@ -2268,6 +2321,7 @@ mod tests {
             } else {
                 vec![]
             },
+            transaction: None,
         }
     }
 
@@ -2409,6 +2463,131 @@ mod tests {
                 .unwrap(),
             Amount::from(8u64)
         );
+    }
+
+    #[tokio::test]
+    async fn expired_receive_commitment_is_kept_and_returns_its_transaction() {
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let mint_keyset = bcr_wallet_core::util::to_keyset(&keyset, None);
+        let pdb = in_memory_pdb();
+        let mut record = expired_commitment(&keyset, true);
+        record.transaction = Some(receive_tx(Amount::from(10u64)));
+        pdb.store_commitment(record.clone()).await.unwrap();
+
+        let mut connector = MockClowderMintConnector::new();
+        connector
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(mint_keyset.clone()));
+        connector
+            .expect_post_swap_committed()
+            .times(1)
+            .returning(move |_, outputs, _| {
+                Ok(outputs
+                    .iter()
+                    .map(|bm| bcr_common::core::signature::sign_ecash(&keyset, bm).unwrap())
+                    .collect())
+            });
+        let received = pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()))
+            .check_pending_commitments(1, Arc::new(connector))
+            .await
+            .unwrap();
+
+        let [(tx, commitment)] = received.as_slice() else {
+            panic!("one receive recovered");
+        };
+        assert_eq!(*commitment, record.commitment);
+        assert_eq!(tx.ys, record.inputs);
+        assert_eq!(tx.fees.swap, Amount::from(2u64));
+        assert_eq!(pdb.list_commitments().await.unwrap().len(), 1);
+        assert_eq!(pdb.list_unspent().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn recovered_receive_whose_proofs_are_spent_keeps_its_swap_fee() {
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let pdb = in_memory_pdb();
+        let mut record = expired_commitment(&keyset, true);
+        record.transaction = Some(receive_tx(Amount::from(10u64)));
+        pdb.store_commitment(record.clone()).await.unwrap();
+
+        let mut connector = MockClowderMintConnector::new();
+        connector
+            .expect_post_swap_committed()
+            .returning(|_, _, _| Err(Error::MintClientBadRequest("already spent".to_string())));
+        connector.expect_post_restore().returning(move |req| {
+            Ok(req
+                .outputs
+                .into_iter()
+                .map(|bm| {
+                    let signature = bcr_common::core::signature::sign_ecash(&keyset, &bm).unwrap();
+                    (bm, signature)
+                })
+                .collect())
+        });
+        connector.expect_post_check_state().returning(|req| {
+            let spent = req.ys.iter().copied().collect();
+            Ok(proof_states(req, &spent))
+        });
+        let received = pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()))
+            .check_pending_commitments(1, Arc::new(connector))
+            .await
+            .unwrap();
+
+        let [(tx, _)] = received.as_slice() else {
+            panic!("one receive recovered");
+        };
+        assert_eq!(tx.fees.swap, Amount::from(2u64));
+        assert!(pdb.list_unspent().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn receive_commitment_resolved_by_protest_is_kept_and_returns_its_transaction() {
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let mint_keyset = bcr_wallet_core::util::to_keyset(&keyset, None);
+        let pdb = in_memory_pdb();
+        let mut record = expired_commitment(&keyset, true);
+        record.transaction = Some(receive_tx(Amount::from(10u64)));
+        pdb.store_commitment(record.clone()).await.unwrap();
+
+        let mut alpha = MockClowderMintConnector::new();
+        alpha
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(mint_keyset.clone()));
+        alpha
+            .expect_post_swap_committed()
+            .returning(|_, _, _| Err(Error::MintClientBadRequest("unknown".to_string())));
+        alpha.expect_post_restore().returning(|_| Ok(vec![]));
+        let signatures: Vec<cdk00::BlindSignature> = record
+            .outputs
+            .iter()
+            .map(|bm| bcr_common::core::signature::sign_ecash(&keyset, bm).unwrap())
+            .collect();
+        let mut beta = MockClowderMintConnector::new();
+        beta.expect_post_protest_swap()
+            .times(1)
+            .returning(move |_| {
+                Ok(ProtestOutcome::Resolved(
+                    signatures.iter().cloned().map(Into::into).collect(),
+                ))
+            });
+        let pocket = pocket_with_beta(
+            pdb.clone(),
+            Arc::new(MockMintMeltRepository::new()),
+            vec![Arc::new(beta) as Arc<dyn crate::ClowderMintConnector>],
+            random_alpha_id(),
+        );
+        let received = pocket
+            .check_pending_commitments(1, Arc::new(alpha))
+            .await
+            .unwrap();
+
+        let [(tx, commitment)] = received.as_slice() else {
+            panic!("one receive recovered");
+        };
+        assert_eq!(*commitment, record.commitment);
+        assert_eq!(tx.fees.swap, Amount::from(2u64));
+        assert_eq!(pdb.list_commitments().await.unwrap().len(), 1);
+        assert_eq!(pdb.list_unspent().await.unwrap().len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3592,6 +3771,7 @@ mod tests {
                 wallet_key: record_wallet_key,
                 premints: record_premints.clone(),
                 input_proofs: vec![],
+                transaction: None,
             })
         });
 
@@ -3689,6 +3869,7 @@ mod tests {
                 wallet_key: record_wallet_key,
                 premints: HashMap::new(),
                 input_proofs: vec![],
+                transaction: None,
             })
         });
 
@@ -3750,6 +3931,7 @@ mod tests {
             wallet_key: cashu::PublicKey::from(secp256k1::PublicKey::from_keypair(&ephemeral)),
             premints: HashMap::new(),
             input_proofs: vec![],
+            transaction: None,
         })
         .await
         .unwrap();

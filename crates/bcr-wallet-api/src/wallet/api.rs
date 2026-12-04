@@ -556,9 +556,17 @@ impl WalletApi for super::Wallet {
 
     async fn check_pending_commitments(&self) -> Result<()> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
-        self.debit
+        let received = self
+            .debit
             .check_pending_commitments(now, self.client.clone())
-            .await
+            .await?;
+        for (tx, commitment) in received {
+            if !self.has_tx(tx.id).await? {
+                self.store_tx(tx).await?;
+            }
+            self.debit.delete_swap_commitment(commitment).await;
+        }
+        Ok(())
     }
 
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult> {
@@ -979,6 +987,7 @@ impl WalletApi for super::Wallet {
             let swap_config = SwapConfig {
                 expiry: self.swap_expiry,
                 alpha_pk: clowder_id,
+                transaction: None,
             };
             self.swap_exchanged(
                 debit.as_ref(),
@@ -1235,6 +1244,7 @@ impl WalletApi for super::Wallet {
             let swap_config = SwapConfig {
                 expiry: self.swap_expiry,
                 alpha_pk: substitute_clowder_id,
+                transaction: None,
             };
             // Swap to unlocked substitute proofs to target
             let unlocked_sending_proofs = self
