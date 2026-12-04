@@ -1,3 +1,7 @@
+# 0.9.19
+
+* TBD
+
 # 0.9.18
 
 * Build `wallet_ffi` with a Dart build hook instead of cargokit and CocoaPods (breaking build change, see README)
