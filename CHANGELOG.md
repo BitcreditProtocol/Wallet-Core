@@ -1,39 +1,27 @@
 # Unreleased
 
-* Nostr offsets and queued messages, payment requests and mint, melt and melt commitment records are stored as versioned borsh, encrypted where they hold secrets or message content (breaking DB change: migration 0006; a legacy row that cannot be converted moves, encrypted, to a `<table>_quarantine` table)
-* Add a per-event push claim (`NostrRepository::claim_push_event`, `renew_push_claim`, `complete_push_claim`, `release_push_claim`, `record_push_receipt`, `due_push_retries`) that the live Nostr listener, a push and catch-up all reclaim through, so one event is reclaimed once (breaking DB change: migration 0008 adds a `<wallet>_push_claim` table and records already processed events as completed claims); a claim belongs to the run that took it, blocks others for 120 seconds and is renewed every 30 seconds while its reclaim runs; a failed reclaim is retried with a delay doubling from 60 seconds to one day and given up after 16 attempts
-* Add `wallet_subscribe_to_events`, which calls back with a `WalletEventResponse` (`wallet_id`, `WalletEventKind`, optional `id`) after a change to a wallet's balance, transactions, payment requests or the wallet list; `Resync` means events were dropped, so re-fetch everything
-* Faster `wallet_refresh_txs`, `wallet_list_txs` and proof listings: batched `post_check_state`, cached keysets and new proof and transaction indices (breaking DB change)
-* `wallet_check_pending_melt_commitments` protests every melt commitment inside the protest window, including melts that already returned a txid; a melt commitment is deleted only when its protest answers `Resolved`
-* Add `AppState::handle_push`, which in every wallet whose Nostr key is the push's `recipient` reclaims the pushed gift wrap and the ones whose reclaim is due for retry by id, then catches up on gift wraps of the last 7 days, and fails with `Error::PushedEventNotFound` when the pushed event is neither found nor already reclaimed; add `AppState::wallet_retry_push_reclaims`, which `run_jobs` calls so a failed reclaim is retried without another push, and a due retry no relay returns backs off like a failed one; `TransportApi` gains `fetch_gift_wraps`, `fetch_gift_wraps_since` and `decode_gift_wrap`; `register_push_token` and `unregister_push_token` reach every relay of the wallet; registration succeeds when one accepts, unregistration only when all do
-* Add `handle_push` (`HandlePushRequest` with the `event_id`, `recipient` and `kind` of the push data), `wallet_register_push_token` and `wallet_unregister_push_token` (`WalletPushTokenRequest`, `PushPlatform`) to the FFI; an unparsable push field fails with `WalletErrorCode::InvalidEventId`, a pushed event no relay returns with `WalletErrorCode::PushedEventNotFound`
-* Add the `bcr-wallet-push` crate, which the wallet's Nostr decoding and sender check now go through; its preview (`bcr_push_preview`, `bcr_push_preview_free`) names the kind and amount only when the claimed sender is the authenticated NIP-17 seal sender on the wallet's network and the unit is `sat`, and is generic otherwise
-* Add `decrypt_push_preview` (`PushPreviewResponse` with `title`, `body`, `kind` and `amount`) and `nostr_secret_key_for_mnemonic`, to share a wallet's Nostr key with the iOS notification extension
-    * The key also encrypts the wallet's stored proofs, so it must never travel with the database file
-* Add `wallet_sync_once` (`WalletSyncRequest`, `WalletSyncResponse`), which reclaims the gift wraps the wallets missed within `timeout_secs` and returns the transactions and payment requests it created and the wallets it could not sync (`failed_wallets`)
-    * Wallets sync concurrently, so a stalled relay of one does not use up the time of the others
-    * Without an initialized wallet runtime it opens and closes the database itself (`AppState::open`, `AppState::sync_once`, `AppState::shutdown`); `init_wallet_ffi` waits for it
-* `handle_push` rejects a `HandlePushRequest` whose `kind` is not 1059 (gift wrap)
+* Build `wallet_ffi` with a Dart build hook instead of cargokit and CocoaPods (breaking build change, see README)
+    * Needs Flutter 3.50.0+, rustup for local builds (Android: NDK r27+), iOS 15+ and macOS 13+
+    * Call `RustLib.init()` without `externalLibrary`
+    * The `wallet_ffi` pod is gone, remove it from the app's CocoaPods setup
+    * Opt into precompiled binaries with `use_precompiled_binaries: true` under `hooks: user_defines: wallet_ffi` in the app `pubspec.yaml`, `cargokit_options.yaml` is ignored
+* Precompiled binaries are dynamic libraries for iOS 15+, macOS 13+ (new) and Android API 24+ (was 27), older binaries are not reused
+* Keep function names in release builds (`strip = "debuginfo"`) for crash symbolication, app size is unchanged
+* Store Nostr, payment request, mint and melt records as versioned borsh, encrypted where they hold secrets (breaking DB change)
+* Faster `wallet_refresh_txs`, `wallet_list_txs` and proof listings (breaking DB change)
+* Add endpoint `wallet_subscribe_to_events`, which calls back with a `WalletEventResponse` on wallet changes
+    * On `WalletEventKind::Resync` re-fetch everything
+* Add push notification support (breaking DB change)
+    * Add endpoints `wallet_register_push_token` and `wallet_unregister_push_token` with `WalletPushTokenRequest` as input
+    * Add endpoint `handle_push` with `HandlePushRequest` as input, fails with `InvalidEventId` or `PushedEventNotFound`
+    * Add endpoint `wallet_sync_once` with `WalletSyncRequest` as input, returns the created transactions and payment requests, works without an initialized wallet runtime
+    * Add endpoints `decrypt_push_preview` and `nostr_secret_key_for_mnemonic` and the `bcr-wallet-push` crate for the iOS notification extension (`build_preview.sh ios`)
+    * Never share the Nostr key together with the database file, it also encrypts the stored proofs
+    * A gift wrap is reclaimed once across push, listener and catch-up, `run_jobs` retries a failed reclaim
+* Catch-up covers the last 7 days of gift wraps, an undecodable gift wrap no longer advances the Nostr offset
 * A Nostr fetch that no relay answered fails with `Error::Network` instead of returning no events
-* Catch-up covers the 7 days before the Nostr offset as it was before the sync's own retries, and before now when a gift wrap is dated in the future; a gift wrap the wallet cannot decode no longer advances the Nostr offset
-* A reclaim or a received payment repeated after an interruption no longer duplicates or overwrites its transaction; a received payment keeps its swap commitment until its transaction is stored
-* The iOS notification extension builds the preview library with `crates/bcr-wallet-push/build_preview.sh ios` and includes `crates/bcr-wallet-push/include/bcr_wallet_push.h`
-* **Breaking (build):** `wallet_ffi` is built by a Dart build hook (`hook/build.dart`, native assets) instead of cargokit, CocoaPods and the plugin's platform folders, so it supports Swift Package Manager by no longer being an iOS/macOS plugin (#389). No Dart or Rust API changes. Consuming apps must:
-    * use Flutter 3.50.0 or newer and have rustup installed for local builds; the hook installs the Rust version and targets pinned in `crates/bcr-wallet-ffi/rust-toolchain.toml` (Android builds also need NDK r27+)
-    * drop `wallet_ffi` from CocoaPods: `pod install` no longer finds a `wallet_ffi` pod, and an app with no other CocoaPods plugin can delete its `Podfile`, `Podfile.lock` and CocoaPods CI setup
-    * opt into precompiled binaries with `hooks: user_defines: wallet_ffi: use_precompiled_binaries: true` in the app `pubspec.yaml`; `cargokit_options.yaml` and `CARGOKIT_USE_PRECOMPILED_BINARIES` are ignored
-    * declare at least iOS 15 and macOS 13 as deployment targets: Flutter builds the library for those versions whatever the app declares
-    * call `RustLib.init()` without `externalLibrary`: on iOS and macOS the library is now an embedded `wallet_ffi.framework` that Flutter does not link into the app, so `ExternalLibrary.process(...)` finds no symbols
-    * if your git config rewrites GitHub HTTPS URLs to SSH, run `cargo fetch` once from a normal shell before a local build: the hook gets no `SSH_AUTH_SOCK`, so cargo cannot fetch git dependencies over SSH inside it
-    * expect `dart run` to run the hook for the host whenever the program's dependency graph includes `wallet_ffi`: any script in the app does, a package executable only if its package depends on `wallet_ffi` (`build_runner` does not); on Linux or Windows (no binaries published) that needs rustup and compiles the Rust library for minutes
-* The release profile strips only debug info (`strip = "debuginfo"`, was `"symbols"`), so the library keeps function names for crash symbolication: the dSYM Flutter writes for an iOS archive resolves wallet functions again. App size is unchanged on iOS and Android, because Flutter and the Android Gradle plugin strip the copy they package; precompiled downloads are larger (about 3.4 MB more per Apple dylib); a Linux desktop build ships the library unstripped, with symbol names: this library grows by about 3.7 MB (13.90 MB to 17.56 MB on Linux x86_64; the Bitcredit-Core example's bundle grew by 4.5 MB)
-* Precompiled binaries (`cd_precompiled.yml`, built by `tool/precompile_binaries.dart`) are dynamic libraries for iOS 15+, macOS 13+ (new) and Android API 24+ (was 27; `i686-linux-android` dropped, Flutter no longer builds it), still Ed25519-signed under the same key in `precompiled_binaries.yaml`; binaries published for earlier versions are not reused
-    * the crate hash now covers every file in each workspace crate's directory (not only `src/`, `Cargo.toml` and `build.rs`) plus `.cargo/config.toml`, byte for byte except that CRLF counts as LF in UTF-8 text, so a change such as a new migration file or a removed final newline can no longer reuse a binary built without it; this changes every crate hash, so no binary published before this change is reused
-    * a local cargo build re-runs when any hashed file changes, including the root `Cargo.toml`, `Cargo.lock`, `.cargo/config.toml` or another crate's manifest (before, only added files or cargo's own dep-info triggered a rebuild, so a profile change could leave the previous library in place)
-    * a soft static link preference (`preferStatic`) gets the dynamic library on both the download and the cargo path; a strict static request still fails
-    * downloads reject a signature over 4 KiB or a library over 256 MiB; the last hook log line is `Using precompiled binary <url>, downloaded now (...)`, `... reused from the verified cache (...)` or `Built wallet_ffi for <target> with cargo (...)`
-    * Android binaries are linked with NDK 28.2.13676358 (Flutter 3.50's default), pinned in `cd_precompiled.yml` instead of the runner's latest NDK
-    * a stalled or failing download (timeout, HTTP 429 or 5xx) is retried, then the hook builds with cargo instead of hanging the app build
+* A repeated reclaim or receive no longer duplicates or overwrites its transaction
+* `wallet_check_pending_melt_commitments` protests every melt commitment inside the protest window and deletes it only on `Resolved`
 
 # 0.9.17
 
