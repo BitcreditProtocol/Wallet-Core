@@ -1,4 +1,4 @@
-# Unreleased
+# 0.9.18
 
 * Build `wallet_ffi` with a Dart build hook instead of cargokit and CocoaPods (breaking build change, see README)
     * Needs Flutter 3.50.0+, rustup for local builds (Android: NDK r27+), iOS 15+ and macOS 13+
