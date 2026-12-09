@@ -13,6 +13,7 @@ use bcr_common::{
     },
     core::{
         htlc,
+        mint::issued,
         swap::wallet::{PaymentPlan, prepare_payment},
     },
     ecash::{self, KeySet, KeySetInfo},
@@ -640,26 +641,74 @@ impl Pocket {
         Ok((pocket_summary, send_ref))
     }
 
-    /// Constructs the proofs of `premint` from exactly one signature per blinded message.
+    /// Constructs the proofs of the blinded messages in `premint` that the signed amount covers.
     async fn mint_proofs(
         signatures: Vec<cdk00::BlindSignature>,
         premint: &cdk00::PreMintSecrets,
         client: &dyn ClowderMintConnector,
     ) -> Result<Vec<cdk00::Proof>> {
         let keyset = client.get_mint_keyset(premint.keyset_id.into()).await?;
-        if signatures.len() != premint.len() {
+        let signed = sum_amounts(signatures.iter().map(|signature| signature.amount))?;
+        let blinds = issued(&premint.secrets, |blind| blind.amount.into(), signed.into());
+        let answered = !signatures.is_empty()
+            && signatures.len() == blinds.len()
+            && signatures
+                .iter()
+                .zip(&blinds)
+                .all(|(signature, blind)| signature.amount == blind.amount);
+        if !answered {
             return Err(Error::Swap(format!(
                 "mint returned {} signatures for {} blinded messages",
                 signatures.len(),
-                premint.len()
+                blinds.len()
             )));
         }
+        let (rs, secrets) = blinds
+            .into_iter()
+            .map(|blind| (blind.r.clone(), blind.secret.clone()))
+            .unzip();
         Ok(cashu::dhke::construct_proofs(
             signatures,
-            premint.rs(),
-            premint.secrets(),
+            rs,
+            secrets,
             &keyset.keys,
         )?)
+    }
+
+    async fn mint_quote(
+        &self,
+        blinded_messages: Vec<cdk00::BlindedMessage>,
+        wallet_key: cashu::PublicKey,
+        amount: Option<bitcoin::Amount>,
+        client: &dyn ClowderMintConnector,
+    ) -> Result<(
+        wire_mint::OnchainMintQuoteResponse,
+        wire_mint::OnchainMintQuoteResponseBodyV1,
+    )> {
+        let request = wire_mint::OnchainMintQuoteRequest {
+            blinded_messages: blinded_messages.clone(),
+            wallet_key,
+            amount,
+        };
+
+        // Request mint quote
+        let response = client.post_mint_quote_onchain(request).await?;
+
+        bcr_common::core::signature::schnorr_verify_b64(
+            &response.content,
+            &response.commitment,
+            &self.beta.alpha_id().x_only_public_key().0,
+        )?;
+
+        let body: wire_mint::OnchainMintQuoteResponseBodyV1 =
+            bcr_common::core::signature::deserialize_borsh_msg(&response.content)?;
+
+        if body.blinded_messages != blinded_messages {
+            return Err(Error::MintingError(
+                "blinded messages mismatch in mint quote response".to_string(),
+            ));
+        }
+        Ok((response, body))
     }
 
     /// Persists the minted `proofs` into the wallet and returns their total and ys.
@@ -706,7 +755,7 @@ impl Pocket {
                 };
                 tracing::info!("Minted {qid} successfully for {mint_amount} with fee {fee}");
                 Ok(Some(CheckPendingMintResult {
-                    amount: mint_amount,
+                    amount: mint_amount.max(amount),
                     fee,
                     ys,
                 }))
@@ -1349,17 +1398,10 @@ impl UnitPocketApi for Pocket {
         };
         let kid = active_info.id;
         let keyset = client.get_mint_keyset(kid).await?;
+        let covered = sum_amounts(keyset.keys.keys().keys().copied())?;
         let premint = Counters::new(self.pdb.as_ref())
-            .premint_from_counter(
-                &self.seed,
-                kid,
-                cashu::Amount::from(amount.to_sat()),
-                &SplitTarget::None,
-                &keyset,
-            )
+            .premint_from_counter(&self.seed, kid, covered, &SplitTarget::None, &keyset)
             .await?;
-
-        let blinded_messages = premint.blinded_messages();
 
         let ephemeral_keypair =
             secp256k1::Keypair::new_global(&mut bitcoin::secp256k1::rand::thread_rng());
@@ -1367,26 +1409,30 @@ impl UnitPocketApi for Pocket {
         let wallet_key =
             cashu::PublicKey::from(secp256k1::PublicKey::from_keypair(&ephemeral_keypair));
 
-        let request = wire_mint::OnchainMintQuoteRequest {
-            blinded_messages: blinded_messages.clone(),
-            wallet_key,
-        };
-
-        // Request mint quote
-        let response = client.post_mint_quote_onchain(request).await?;
-
-        bcr_common::core::signature::schnorr_verify_b64(
-            &response.content,
-            &response.commitment,
-            &self.beta.alpha_id().x_only_public_key().0,
-        )?;
-
-        let body: wire_mint::OnchainMintQuoteResponseBodyV1 =
-            bcr_common::core::signature::deserialize_borsh_msg(&response.content)?;
-
-        if body.blinded_messages != blinded_messages {
+        let (mut response, mut body) = self
+            .mint_quote(
+                premint.blinded_messages(),
+                wallet_key,
+                Some(amount),
+                client.as_ref(),
+            )
+            .await?;
+        if body.payment_amount != amount {
+            let split = issued(
+                &premint.secrets,
+                |blind| blind.amount.into(),
+                amount.to_sat(),
+            )
+            .into_iter()
+            .map(|blind| blind.blinded_message.clone())
+            .collect();
+            (response, body) = self
+                .mint_quote(split, wallet_key, None, client.as_ref())
+                .await?;
+        }
+        if body.payment_amount != amount {
             return Err(Error::MintingError(
-                "blinded messages mismatch in mint quote response".to_string(),
+                "payment amount mismatch in mint quote response".to_string(),
             ));
         }
 
@@ -3436,8 +3482,7 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn mint_onchain() {
+    async fn mint_onchain_at(names_amount: bool) {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
         let (info_2, _) = core_tests::generate_random_ecash_keyset();
         let kid = std::cmp::min(info.id, info_2.id);
@@ -3454,7 +3499,11 @@ mod tests {
             .with(eq(kid), always())
             .returning(|_, _| Ok(0));
 
+        let denominations = keyset.keys.keys().len();
         mdb.expect_store_mint()
+            .withf(move |_, stored, _, _, premint, _, _, _| {
+                *stored == amount && premint.len() == denominations
+            })
             .times(1)
             .returning(|_, _, _, _, _, _, _, _| Ok(Uuid::new_v4()));
 
@@ -3470,12 +3519,16 @@ mod tests {
 
         connector
             .expect_post_mint_quote_onchain()
-            .times(1)
+            .times(if names_amount { 1 } else { 2 })
             .returning(move |req| {
+                let blinded = req.blinded_messages.iter().map(|b| u64::from(b.amount));
                 let body = wire_mint::OnchainMintQuoteResponseBodyV1 {
                     quote: Uuid::new_v4(),
                     address: "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0".to_string(),
-                    payment_amount: amount,
+                    payment_amount: req
+                        .amount
+                        .filter(|_| names_amount)
+                        .unwrap_or(bitcoin::Amount::from_sat(blinded.sum())),
                     expiry: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
                     blinded_messages: req.blinded_messages,
                     wallet_key: req.wallet_key,
@@ -3512,6 +3565,16 @@ mod tests {
             .await
             .expect("mint onchain works");
         assert_eq!(summary.amount, amount);
+    }
+
+    #[tokio::test]
+    async fn mint_onchain() {
+        mint_onchain_at(true).await;
+    }
+
+    #[tokio::test]
+    async fn mint_onchain_at_a_mint_that_ignores_the_named_amount() {
+        mint_onchain_at(false).await;
     }
 
     #[tokio::test]
@@ -3580,6 +3643,68 @@ mod tests {
             .await
             .expect("check pending mint works");
         assert_eq!(res.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn check_pending_mints_mints_the_blinds_the_signed_amount_covers() {
+        let uuid = Uuid::new_v4();
+        let (_, mintkeyset) = core_tests::generate_random_ecash_keyset();
+        let keyset = bcr_wallet_core::util::to_keyset(&mintkeyset, None);
+        let premint = cdk00::PreMintSecrets::random(
+            keyset.id.into(),
+            Amount::from(15),
+            &SplitTarget::None,
+            &bcr_wallet_core::util::to_fee_and_amounts(&keyset),
+        )
+        .unwrap();
+        let signatures: Vec<cdk00::BlindSignature> = premint
+            .blinded_messages()
+            .iter()
+            .filter(|bm| [2, 8].contains(&u64::from(bm.amount)))
+            .map(|bm| bcr_common::core::signature::sign_ecash(&mintkeyset, bm).unwrap())
+            .collect();
+
+        let mut mdb = MockMintMeltRepository::new();
+        let mut pdb = MockPocketRepository::new();
+        let mut connector = MockClowderMintConnector::new();
+        mdb.expect_list_mints().returning(move || Ok(vec![uuid]));
+        mdb.expect_load_mint().returning(move |_| {
+            Ok(bcr_wallet_persistence::MintRecord {
+                summary: MintSummary {
+                    quote_id: uuid,
+                    amount: bitcoin::Amount::from_sat(5),
+                    address: bitcoin::Address::from_str(
+                        "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0",
+                    )
+                    .unwrap(),
+                    expiry: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
+                },
+                premint: premint.clone(),
+                content: "dGVzdA==".to_string(),
+                commitment: bitcoin::secp256k1::schnorr::Signature::from_slice(&[0xab; 64])
+                    .unwrap(),
+                ephemeral_secret: secp256k1::SecretKey::from_slice(&[1u8; 32]).unwrap(),
+            })
+        });
+        connector
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(keyset.clone()));
+        connector.expect_post_mint_onchain().returning(move |_| {
+            Ok(OnchainMintResponse {
+                signatures: signatures.clone(),
+            })
+        });
+        pdb.expect_store_new()
+            .times(2)
+            .returning(|p| Ok(p.y().unwrap()));
+        mdb.expect_delete_mint().times(1).returning(|_| Ok(()));
+
+        let res = pocket(Arc::new(pdb), Arc::new(mdb))
+            .check_pending_mints(Arc::new(connector))
+            .await
+            .unwrap();
+        assert_eq!(res[&uuid].amount, Amount::from(10));
+        assert_eq!(res[&uuid].fee, Amount::ZERO);
     }
 
     #[tokio::test]

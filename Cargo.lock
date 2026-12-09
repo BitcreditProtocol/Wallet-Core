@@ -360,7 +360,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 [[package]]
 name = "bcr-common"
 version = "0.13.0-rc1"
-source = "git+https://github.com/BitcreditProtocol/bcr-common.git?rev=f7299f3#f7299f3765c33cc9eac9e452b8179a1cb2d699f3"
+source = "git+https://github.com/BitcreditProtocol/bcr-common.git?rev=d278610#d278610b9988ab79bac7f1e8f7b27e8dad2d4fd7"
 dependencies = [
  "bip39 3.0.0",
  "bitcoin",
