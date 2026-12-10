@@ -906,6 +906,14 @@ impl AppState {
         Ok(summary)
     }
 
+    pub async fn wallet_reclaim_mint(&self, wallet_id: String, quote_id: String) -> Result<Uuid> {
+        tracing::debug!("wallet_reclaim_mint({wallet_id}, {quote_id})");
+        let qid = Uuid::from_str(&quote_id)?;
+        let wallet = self.held_wallet(&wallet_id).await?;
+        let tx_id = wallet.read().await.reclaim_mint(qid).await?;
+        Ok(tx_id)
+    }
+
     pub async fn wallet_check_pending_mints(&self, wallet_id: String) -> Result<Vec<Uuid>> {
         tracing::debug!("wallet_check_pending_mints({wallet_id})");
         let wallet = self.held_wallet(&wallet_id).await?;

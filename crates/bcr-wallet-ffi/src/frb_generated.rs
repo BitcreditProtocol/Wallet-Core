@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1254354207;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 229266189;
 
 // Section: executor
 
@@ -2538,6 +2538,42 @@ fn wire__crate__api__wallet_receive_impl(
                 transform_result_sse::<_, crate::api::WalletError>(
                     (move || async move {
                         let output_ok = crate::api::wallet_receive(api_req).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__wallet_reclaim_mint_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "wallet_reclaim_mint",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_req = <crate::api::WalletReclaimMintRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::WalletError>(
+                    (move || async move {
+                        let output_ok = crate::api::wallet_reclaim_mint(api_req).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -5207,6 +5243,26 @@ impl SseDecode for crate::api::WalletReceiveRequest {
     }
 }
 
+impl SseDecode for crate::api::WalletReclaimMintRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_walletId = <String>::sse_decode(deserializer);
+        let mut var_quoteId = <String>::sse_decode(deserializer);
+        return crate::api::WalletReclaimMintRequest {
+            wallet_id: var_walletId,
+            quote_id: var_quoteId,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletReclaimMintResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_txId = <String>::sse_decode(deserializer);
+        return crate::api::WalletReclaimMintResponse { tx_id: var_txId };
+    }
+}
+
 impl SseDecode for crate::api::WalletReclaimTransactionRequest {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5582,43 +5638,44 @@ fn pde_ffi_dispatcher_primary_impl(
         68 => wire__crate__api__wallet_protest_mint_impl(port, ptr, rust_vec_len, data_len),
         69 => wire__crate__api__wallet_protest_swap_impl(port, ptr, rust_vec_len, data_len),
         70 => wire__crate__api__wallet_receive_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__wallet_reclaim_transaction_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__wallet_recover_pending_stale_proofs_impl(
+        71 => wire__crate__api__wallet_reclaim_mint_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__wallet_reclaim_transaction_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__wallet_recover_pending_stale_proofs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__wallet_refresh_transaction_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__wallet_refresh_transactions_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__wallet_register_push_token_impl(port, ptr, rust_vec_len, data_len),
-        76 => {
+        74 => wire__crate__api__wallet_refresh_transaction_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__wallet_refresh_transactions_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__wallet_register_push_token_impl(port, ptr, rust_vec_len, data_len),
+        77 => {
             wire__crate__api__wallet_reject_payment_request_impl(port, ptr, rust_vec_len, data_len)
         }
-        77 => wire__crate__api__wallet_rename_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__wallet_request_payment_from_contact_impl(
+        78 => wire__crate__api__wallet_rename_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__wallet_request_payment_from_contact_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__wallet_request_payment_from_node_id_impl(
+        80 => wire__crate__api__wallet_request_payment_from_node_id_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => wire__crate__api__wallet_restore_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__wallet_set_dev_mode_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__wallet_subscribe_to_events_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__wallet_subscribe_to_payment_requests_impl(
+        81 => wire__crate__api__wallet_restore_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__wallet_set_dev_mode_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__wallet_subscribe_to_events_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__wallet_subscribe_to_payment_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__wallet_sync_once_impl(port, ptr, rust_vec_len, data_len),
-        85 => {
+        85 => wire__crate__api__wallet_sync_once_impl(port, ptr, rust_vec_len, data_len),
+        86 => {
             wire__crate__api__wallet_unregister_push_token_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -7964,6 +8021,44 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletReceiveRequest>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletReclaimMintRequest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.wallet_id.into_into_dart().into_dart(),
+            self.quote_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletReclaimMintRequest
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletReclaimMintRequest>
+    for crate::api::WalletReclaimMintRequest
+{
+    fn into_into_dart(self) -> crate::api::WalletReclaimMintRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletReclaimMintResponse {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.tx_id.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletReclaimMintResponse
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletReclaimMintResponse>
+    for crate::api::WalletReclaimMintResponse
+{
+    fn into_into_dart(self) -> crate::api::WalletReclaimMintResponse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::WalletReclaimTransactionRequest {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -9933,6 +10028,21 @@ impl SseEncode for crate::api::WalletReceiveRequest {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.wallet_id, serializer);
         <String>::sse_encode(self.token, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletReclaimMintRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.wallet_id, serializer);
+        <String>::sse_encode(self.quote_id, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletReclaimMintResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.tx_id, serializer);
     }
 }
 

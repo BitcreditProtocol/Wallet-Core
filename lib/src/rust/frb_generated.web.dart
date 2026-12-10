@@ -270,6 +270,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  WalletReclaimMintRequest dco_decode_box_autoadd_wallet_reclaim_mint_request(
+    dynamic raw,
+  );
+
+  @protected
   WalletReclaimTransactionRequest
   dco_decode_box_autoadd_wallet_reclaim_transaction_request(dynamic raw);
 
@@ -821,6 +826,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WalletReceiveRequest dco_decode_wallet_receive_request(dynamic raw);
 
   @protected
+  WalletReclaimMintRequest dco_decode_wallet_reclaim_mint_request(dynamic raw);
+
+  @protected
+  WalletReclaimMintResponse dco_decode_wallet_reclaim_mint_response(
+    dynamic raw,
+  );
+
+  @protected
   WalletReclaimTransactionRequest dco_decode_wallet_reclaim_transaction_request(
     dynamic raw,
   );
@@ -1190,6 +1203,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletReceiveRequest sse_decode_box_autoadd_wallet_receive_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletReclaimMintRequest sse_decode_box_autoadd_wallet_reclaim_mint_request(
     SseDeserializer deserializer,
   );
 
@@ -1903,6 +1921,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  WalletReclaimMintRequest sse_decode_wallet_reclaim_mint_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletReclaimMintResponse sse_decode_wallet_reclaim_mint_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WalletReclaimTransactionRequest sse_decode_wallet_reclaim_transaction_request(
     SseDeserializer deserializer,
   );
@@ -2360,6 +2388,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_wallet_receive_request(
     WalletReceiveRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_wallet_reclaim_mint_request(
+    WalletReclaimMintRequest self,
     SseSerializer serializer,
   );
 
@@ -3227,6 +3261,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_wallet_receive_request(
     WalletReceiveRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_reclaim_mint_request(
+    WalletReclaimMintRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_reclaim_mint_response(
+    WalletReclaimMintResponse self,
     SseSerializer serializer,
   );
 

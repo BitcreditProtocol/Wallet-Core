@@ -298,6 +298,10 @@ pub trait ClowderMintConnector: SendSync + std::fmt::Debug {
         &self,
         req: wire_mint::OnchainMintRequest,
     ) -> Result<wire_mint::OnchainMintResponse>;
+    async fn post_mint_onchain_reclaim(
+        &self,
+        req: wire_mint::OnchainMintReclaimRequest,
+    ) -> Result<wire_mint::OnchainMintResponse>;
     async fn post_protest_mint(
         &self,
         req: &wire_mint::MintProtestRequest,
@@ -706,6 +710,20 @@ impl ClowderMintConnector for HttpClientExt {
         }
     }
 
+    async fn post_mint_onchain_reclaim(
+        &self,
+        req: wire_mint::OnchainMintReclaimRequest,
+    ) -> Result<wire_mint::OnchainMintResponse> {
+        let url = self
+            .mint_url()
+            .join(TreasuryEp::MINT_ONCHAIN_RECLAIM_V1_EXT)
+            .expect("mint_onchain_reclaim url error");
+        debug!("HTTP call to mint_onchain_reclaim on {url}");
+
+        let res = self.secondary.post(url).json(&req).send().await?;
+        Ok(res.error_for_status()?.json().await?)
+    }
+
     async fn post_protest_mint(
         &self,
         req: &wire_mint::MintProtestRequest,
@@ -1100,6 +1118,20 @@ impl ClowderMintConnector for SentinelClient {
                 Err(err.into())
             }
         }
+    }
+
+    async fn post_mint_onchain_reclaim(
+        &self,
+        req: wire_mint::OnchainMintReclaimRequest,
+    ) -> Result<wire_mint::OnchainMintResponse> {
+        let url = self
+            .mint_url()
+            .join(TreasuryEp::MINT_ONCHAIN_RECLAIM_V1_EXT)
+            .expect("mint_onchain_reclaim url error");
+        debug!("HTTP call to mint_onchain_reclaim on {url}");
+
+        let res = self.secondary.post(url).json(&req).send().await?;
+        Ok(res.error_for_status()?.json().await?)
     }
 
     async fn post_protest_mint(

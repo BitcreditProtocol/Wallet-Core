@@ -83,6 +83,7 @@ pub trait WalletApi: SendSync {
     async fn pay(&self, p_id: Uuid, tstamp: u64) -> Result<(Uuid, Option<Token>)>;
     async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary>;
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>>;
+    async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid>;
     async fn check_pending_commitments(&self) -> Result<()>;
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult>;
     async fn protest_swap(
@@ -522,36 +523,23 @@ impl WalletApi for super::Wallet {
 
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>> {
         let mut res = Vec::new();
-        let now = time::OffsetDateTime::now_utc();
         let pending_mints_result = self.pocket.check_pending_mints(self.client.clone()).await?;
 
         for (qid, mint_result) in pending_mints_result {
-            let tx = Transaction {
-                id: qid,
-                mint_url: to_mint_url(self.client.mint_url()),
-                fees: TransactionFees {
-                    swap: mint_result.fee, // when minting, we only accrue swap fees
-                    ..Default::default()
-                },
-                direction: TransactionDirection::Incoming,
-                memo: None,
-                status: TransactionStatus::Settled,
-                payment_type: PaymentType::OnChain,
-                tstamp: now.unix_timestamp() as u64,
-                unit: self.unit(),
-                ys: mint_result.ys,
-                amount: mint_result.amount,
-                quote_id: Some(qid),
-                payment_request_id: None,
-                btc_tx_id: None,
-                nostr_event_id: None,
-                contact_node_id: None,
-                linked_txs: vec![],
-            };
-            let tx_id = self.store_tx(tx).await?;
+            let tx_id = self.store_tx(self.mint_tx(qid, qid, mint_result)).await?;
             res.push(tx_id);
         }
         Ok(res)
+    }
+
+    async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid> {
+        let keysets_info = self.get_wallet_mint_keyset_infos().await?;
+        let reclaimed = self
+            .pocket
+            .reclaim_mint(quote_id, &keysets_info, self.client.clone())
+            .await?;
+        let tx = self.mint_tx(Uuid::new_v4(), quote_id, reclaimed);
+        self.store_tx(tx).await
     }
 
     async fn check_pending_commitments(&self) -> Result<()> {

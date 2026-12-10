@@ -729,6 +729,19 @@ pub async fn wallet_check_pending_mints(
 }
 
 #[frb]
+pub async fn wallet_reclaim_mint(
+    req: WalletReclaimMintRequest,
+) -> Result<WalletReclaimMintResponse, WalletError> {
+    let app_state = get_app_state().await;
+    let tx_id = app_state
+        .wallet_reclaim_mint(req.wallet_id, req.quote_id)
+        .await?;
+    Ok(WalletReclaimMintResponse {
+        tx_id: tx_id.to_string(),
+    })
+}
+
+#[frb]
 pub async fn wallet_protest_mint(
     req: WalletProtestMintRequest,
 ) -> Result<WalletProtestMintResponse, WalletError> {
@@ -2378,6 +2391,17 @@ pub struct WalletCreateShareableRemotePaymentResponse {
 #[derive(Debug, Clone)]
 pub struct WalletCheckPendingMintsResponse {
     pub tx_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletReclaimMintRequest {
+    pub wallet_id: String,
+    pub quote_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletReclaimMintResponse {
+    pub tx_id: String,
 }
 
 #[derive(Debug, Clone)]

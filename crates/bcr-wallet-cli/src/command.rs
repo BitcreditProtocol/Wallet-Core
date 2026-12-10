@@ -543,6 +543,24 @@ pub async fn cmd_mint(
     Ok((res, mint_summary))
 }
 
+pub async fn cmd_reclaim_mint(
+    app_state: &AppState,
+    name: &str,
+    id: &str,
+    quote_id: &str,
+) -> Result<String> {
+    let tx_id = app_state
+        .wallet_reclaim_mint(id.to_owned(), quote_id.to_owned())
+        .await?;
+    let tx = app_state
+        .wallet_load_tx(id.to_owned(), &tx_id.to_string())
+        .await?;
+    Ok(format!(
+        "Reclaim Mint for {name}, Quote ID: {quote_id} - Wallet ID: {id}.\nReclaimed {}",
+        tx.amount
+    ))
+}
+
 pub async fn cmd_protest_mint(
     app_state: &AppState,
     name: &str,

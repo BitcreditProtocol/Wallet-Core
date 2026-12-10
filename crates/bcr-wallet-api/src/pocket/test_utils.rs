@@ -223,6 +223,12 @@ pub mod tests {
                 &self,
                 client: Arc<dyn ClowderMintConnector>,
             ) -> Result<BTreeMap<Uuid, crate::pocket::unit::CheckPendingMintResult>>;
+            async fn reclaim_mint(
+                &self,
+                qid: Uuid,
+                keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+                client: Arc<dyn ClowderMintConnector>,
+            ) -> Result<crate::pocket::unit::CheckPendingMintResult>;
             async fn check_pending_commitments(
                 &self,
                 tstamp: u64,

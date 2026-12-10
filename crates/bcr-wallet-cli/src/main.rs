@@ -122,6 +122,8 @@ enum Commands {
     },
     #[command(name = "mint")]
     Mint { id: String, amount: u64 },
+    #[command(name = "reclaim_mint")]
+    ReclaimMint { id: String, quote_id: String },
     #[command(name = "protest_mint")]
     ProtestMint { id: String, quote_id: String },
     #[command(name = "protest_swap")]
@@ -480,6 +482,13 @@ async fn main() -> Result<()> {
                 cli.json,
                 &format!("Mint for {}", cli.wallet),
                 command::cmd_mint(&app_state, &cli.wallet, &id, amount).await?,
+            )?;
+        }
+        Commands::ReclaimMint { id, quote_id } => {
+            emit(
+                cli.json,
+                &format!("Reclaim Mint for {}", cli.wallet),
+                text(command::cmd_reclaim_mint(&app_state, &cli.wallet, &id, &quote_id).await?),
             )?;
         }
         Commands::ProtestMint { id, quote_id } => {

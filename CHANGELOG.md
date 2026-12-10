@@ -3,6 +3,10 @@
 * `wallet_mint` names the amount to pay in the mint quote and commits one blinded message per keyset denomination
     * A larger payment confirmed in the same block is minted in full, the transaction from `wallet_check_pending_mints` carries the minted amount
     * Mints that ignore the named amount get the exact split as before
+* A quote that is paid less than its amount is minted for what arrived once it expires
+* Add endpoint `wallet_reclaim_mint` with `WalletReclaimMintRequest` as input, which mints what a settled quote's address received and was not credited for, less the mint's fee
+    * Returns a `WalletReclaimMintResponse` with the created transaction, fails when nothing is left to reclaim
+    * The mint quote record is kept after minting so its address can be reclaimed later
 
 # 0.9.18
 
