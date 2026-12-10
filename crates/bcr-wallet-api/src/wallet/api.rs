@@ -862,10 +862,11 @@ impl WalletApi for super::Wallet {
             None => self.migration_header(substitute_url.clone()).await?,
         };
         let mut substitute = (self.client_factory)(header.substitute_url.clone());
-        let substitute_kids: HashSet<ecash::Id> = util::keyset_infos(substitute.as_ref())
-            .await?
-            .into_keys()
-            .collect();
+        let substitute_kids: HashSet<ecash::Id> =
+            util::keyset_infos(substitute.as_ref(), &self.debit_unit())
+                .await?
+                .into_keys()
+                .collect();
         let entries: Vec<_> = self
             .debit
             .retain_migratable_proofs(&substitute_kids)
@@ -964,7 +965,7 @@ impl WalletApi for super::Wallet {
             reheaded = true;
         };
 
-        let keysets_info = util::keyset_infos(substitute.as_ref()).await?;
+        let keysets_info = util::keyset_infos(substitute.as_ref(), &self.debit_unit()).await?;
         let clowder_id = substitute.get_clowder_id().await?;
         let betas: Vec<url::Url> = substitute
             .get_clowder_betas()
@@ -1228,7 +1229,8 @@ impl WalletApi for super::Wallet {
                 .await?;
 
             // Fetch keyset infos
-            let keysets_info = util::keyset_infos(substitute_client.as_ref()).await?;
+            let keysets_info =
+                util::keyset_infos(substitute_client.as_ref(), &self.debit_unit()).await?;
 
             let kids: HashSet<ecash::Id> = substitute_proofs
                 .iter()

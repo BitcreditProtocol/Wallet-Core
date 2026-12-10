@@ -1219,7 +1219,7 @@ impl Wallet {
             let alpha_keysets = substitute_client.get_alpha_keysets(alpha_id).await?;
 
             // The endpoint only returns active keysets
-            let intermint_alpha_infos: HashMap<ecash::Id, KeySetInfo> = alpha_keysets
+            let intermint_alpha_infos: Vec<KeySetInfo> = alpha_keysets
                 .iter()
                 .map(|keyset| {
                     let unit = keyset
@@ -1227,33 +1227,34 @@ impl Wallet {
                         .clone()
                         .try_into()
                         .map_err(|_| Error::InvalidCurrencyUnit(keyset.unit.to_string()))?;
-                    Ok((
-                        keyset.id.into(),
-                        ecash::KeySetInfo {
-                            id: keyset.id.into(),
-                            unit,
-                            active: true,
-                            input_fee_ppk: keyset.input_fee_ppk,
-                            final_expiry: keyset.final_expiry,
-                        },
-                    ))
+                    Ok(ecash::KeySetInfo {
+                        id: keyset.id.into(),
+                        unit,
+                        active: true,
+                        input_fee_ppk: keyset.input_fee_ppk,
+                        final_expiry: keyset.final_expiry,
+                    })
                 })
-                .collect::<Result<_>>()?;
+                .collect::<Result<Vec<_>>>()?;
+            let intermint_alpha_infos =
+                util::keysets_in_unit(intermint_alpha_infos, &self.debit_unit());
             Ok((Some((path, intermint_alpha_infos)), local_keysets_info))
         }
     }
 
     async fn get_wallet_mint_keyset_infos(&self) -> Result<HashMap<ecash::Id, KeySetInfo>> {
-        Ok(match self.client.get_mint_keysets().await {
-            Ok(infos) => infos.into_iter().map(|k| (k.id, k)).collect(),
-            Err(e) => {
-                tracing::warn!(
-                    "Couldn't fetch mint keysets for wallet mint - falling back to config: {:?}, {e}",
-                    &self.mint_keyset_infos
-                );
-                self.mint_keyset_infos.clone()
-            }
-        })
+        Ok(
+            match util::keyset_infos(self.client.as_ref(), &self.debit_unit()).await {
+                Ok(infos) => infos,
+                Err(e) => {
+                    tracing::warn!(
+                        "Couldn't fetch mint keysets for wallet mint - falling back to config: {:?}, {e}",
+                        &self.mint_keyset_infos
+                    );
+                    self.mint_keyset_infos.clone()
+                }
+            },
+        )
     }
 
     pub fn debit_unit(&self) -> CurrencyUnit {
@@ -2045,6 +2046,11 @@ impl Wallet {
 
     pub async fn receive_token(&self, token: Token, tstamp: u64) -> Result<Uuid> {
         let token_teaser = token.to_string().chars().take(20).collect::<String>();
+        // Keysets are filtered by the wallet's unit, so a token in another unit could not even
+        // be decoded: reject it before asking any mint.
+        if token.unit() != Some(self.debit.unit()) {
+            return Err(Error::InvalidToken(token_teaser));
+        }
         let token_mint_url = match token {
             Token::BitcrV4(ref bitcr_token_v4) => from_mint_url(&bitcr_token_v4.mint_url),
             Token::BitcrV5(ref bitcr_token_v5) => {

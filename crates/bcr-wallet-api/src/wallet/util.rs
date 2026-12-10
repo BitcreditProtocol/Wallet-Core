@@ -5,7 +5,7 @@ use crate::{
     error::{Error, Result},
 };
 use bcr_common::{
-    cashu::{self, Proof, amount::SplitTarget},
+    cashu::{self, CurrencyUnit, Proof, amount::SplitTarget},
     cdk_common,
     core::{
         htlc::{self, wallet_htlc},
@@ -78,15 +78,24 @@ pub fn build_offline_exchange_request(
     })
 }
 
+/// Keeps the keysets denominated in `unit`: a wallet holds one unit, so keysets of the
+/// mint's other units must never reach its pocket (restore, migration, token decoding).
+pub fn keysets_in_unit(
+    infos: impl IntoIterator<Item = ecash::KeySetInfo>,
+    unit: &CurrencyUnit,
+) -> HashMap<ecash::Id, ecash::KeySetInfo> {
+    infos
+        .into_iter()
+        .filter(|k| CurrencyUnit::from(k.unit) == *unit)
+        .map(|k| (k.id, k))
+        .collect()
+}
+
 pub async fn keyset_infos(
     client: &dyn ClowderMintConnector,
+    unit: &CurrencyUnit,
 ) -> Result<HashMap<ecash::Id, ecash::KeySetInfo>> {
-    Ok(client
-        .get_mint_keysets()
-        .await?
-        .into_iter()
-        .map(|k| (k.id, k))
-        .collect())
+    Ok(keysets_in_unit(client.get_mint_keysets().await?, unit))
 }
 
 pub async fn post_offline_exchange(
@@ -254,6 +263,24 @@ mod tests {
     use bitcoin::hex::FromHex;
     use std::str::FromStr;
     use uuid::Uuid;
+
+    fn keyset_info_in(unit: &str) -> ecash::KeySetInfo {
+        let (info, _) = core_tests::generate_random_ecash_keyset();
+        ecash::KeySetInfo {
+            unit: ecash::CurrencyUnit::new(unit).unwrap(),
+            ..ecash::KeySetInfo::from(info)
+        }
+    }
+
+    #[test]
+    fn keysets_in_unit_drops_keysets_of_the_mints_other_units() {
+        let sat = keyset_info_in("sat");
+        let eur = keyset_info_in("eur");
+
+        let kept = keysets_in_unit(vec![sat.clone(), eur.clone()], &CurrencyUnit::Eur);
+
+        assert_eq!(kept, HashMap::from([(eur.id, eur)]));
+    }
 
     fn add_test_dleqs(proofs: &mut [cashu::Proof]) {
         for proof in proofs {

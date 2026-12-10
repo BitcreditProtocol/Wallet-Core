@@ -402,10 +402,7 @@ async fn test_config_builds_expected_config() {
         .expect_relays()
         .return_const(vec![RelayUrl::from_str("wss://test.example.com").unwrap()]);
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.client
         .expect_mint_url()
@@ -710,10 +707,7 @@ async fn test_mint_substitute_majority_survives_a_dead_beta() {
 #[tokio::test]
 async fn test_offline_pay_by_token_errors_if_no_substitute() {
     let mut ctx = wallet_ctx();
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     let wlt = wallet(ctx).await;
     wlt.write().await.beta_clients.clear();
 
@@ -751,10 +745,7 @@ async fn test_pay_token_stores_tx_and_returns_token() {
         .times(2) // token creation + tx mint_url
         .return_const(url::Url::from_str("https://mint.example").unwrap());
 
-    ctx.debit
-        .expect_unit()
-        .times(2)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit
         .expect_send_proofs()
@@ -837,10 +828,7 @@ async fn test_pay_onchain() {
         .times(1)
         .return_const(url::Url::from_str("https://mint.example").unwrap());
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit
         .expect_pay_onchain_melt()
@@ -978,10 +966,7 @@ async fn test_pay_contact() {
         .times(2)
         .return_const(url::Url::from_str("https://mint.example").unwrap());
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.nostr_transport
         .expect_relays()
@@ -1075,6 +1060,7 @@ async fn test_recover_pending_stale_proofs() {
 
     ctx.tx_repo.expect_list_txs().returning(|| Ok(vec![]));
 
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     let wlt = wallet(ctx).await;
     let recovered = wlt
         .read()
@@ -1106,6 +1092,7 @@ async fn test_reclaim_tx_errors_if_transaction_cant_be_reclaimed() {
         .times(2)
         .returning(move |_| Ok(tx.clone()));
 
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     let wlt = wallet(ctx).await;
     let err = wlt.read().await.reclaim_tx(tx_id).await.unwrap_err();
 
@@ -1137,10 +1124,7 @@ async fn test_reclaim_tx_sets_settled_if_nothing_reclaimed() {
         .times(2)
         .returning(move |_| Ok(tx.clone()));
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit
         .expect_reclaim_proofs()
@@ -1187,10 +1171,7 @@ async fn test_reclaim_tx_creates_second_linked_tx() {
         .times(1)
         .returning(move |_| Ok(Uuid::new_v4()));
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit
         .expect_reclaim_proofs()
@@ -2125,10 +2106,7 @@ async fn test_prepare_pay_payment_request_succeeds_without_contact() {
     ctx.contact_repo.expect_get_contacts_by_node_id().never();
     ctx.contact_repo.expect_get_contact().never();
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.client
         .expect_get_mint_keysets()
@@ -2167,10 +2145,7 @@ async fn test_prepare_pay_to_contact_errors_if_contact_missing() {
     let mut ctx = wallet_ctx();
     let contact_id = Uuid::new_v4();
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.contact_repo
         .expect_get_contact()
@@ -2209,10 +2184,7 @@ async fn test_prepare_pay_payment_request_errors_if_unit_mismatch() {
         .expect_get_payment_request()
         .times(1)
         .returning(move |_| Ok(Some(req.clone())));
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     let wlt = wallet(ctx).await;
 
@@ -2225,10 +2197,7 @@ async fn test_prepare_pay_payment_request_errors_if_unit_mismatch() {
 #[tokio::test]
 async fn test_prepare_pay_payment_request_success_sets_contact_payment_reference() {
     let mut ctx = wallet_ctx();
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     let req_id = Uuid::new_v4();
     let req = payment_request_with(
         req_id,
@@ -2303,10 +2272,7 @@ async fn test_receive_proofs_stores_incoming_tx_for_wallet_mint() {
         .times(3)
         .return_const(url::Url::from_str("https://mint.example").unwrap());
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit.expect_receive_proofs().times(1).returning(
         move |_client, _infos, proofs, _swap_config| {
@@ -2451,10 +2417,7 @@ async fn test_start_nostr_event_listener_contact_payment() {
 
     let nostr_event_channel = ctx.nostr_event_channel.clone();
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     ctx.client
         .expect_get_mint_keysets()
         .times(1)
@@ -3256,6 +3219,7 @@ async fn test_receive_token_errors_on_invalid_intermint_clowder_path() {
             })
         });
 
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     let wlt = wallet(ctx).await;
 
     let token = Token::new_bitcr(
@@ -3303,10 +3267,7 @@ async fn test_receive_token_v4_same_mint_success() {
         .times(4)
         .return_const(mint_url.clone());
 
-    ctx.debit
-        .expect_unit()
-        .times(3)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit.expect_receive_proofs().times(1).return_once(
         move |_client, keysets_info, received_proofs, _swap_config| {
@@ -3372,10 +3333,7 @@ async fn test_receive_token_v5_same_mint_success() {
         .times(5)
         .return_const(mint_url.clone());
 
-    ctx.debit
-        .expect_unit()
-        .times(3)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit.expect_receive_proofs().times(1).return_once(
         move |_client, keysets_info, received_proofs, _swap_config| {
@@ -3703,10 +3661,7 @@ async fn test_offline_exchange_rejects_proofs_without_the_offline_tag() {
 #[tokio::test]
 async fn test_create_shareable_remote_payment_request_can_be_prepared() {
     let mut ctx = wallet_ctx();
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.client
         .expect_mint_url()
@@ -3761,10 +3716,7 @@ async fn test_prepare_pay_shared_payment_request_sets_payment_reference() {
     let mut ctx = wallet_ctx();
     let expected_node_id = NodeId::new(test_pub_key(), bitcoin::Network::Testnet);
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.client
         .expect_mint_url()
@@ -3866,10 +3818,7 @@ async fn test_pay_shared_payment_request() {
         .times(1)
         .returning(move |_, _| Ok(relays_clone.clone()));
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit
         .expect_send_proofs()
@@ -3959,10 +3908,7 @@ async fn test_pay_payment_request_marks_local_request_paid() {
         .times(1)
         .returning(move |_, _| Ok(relays_clone.clone()));
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
 
     ctx.debit
         .expect_send_proofs()
@@ -4023,10 +3969,7 @@ async fn test_prepare_pay_to_node_id() {
     let mut ctx = wallet_ctx();
     let receiver = node_id(NODE_ID_1);
 
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     ctx.client
         .expect_get_mint_keysets()
         .times(1)
@@ -4074,10 +4017,7 @@ async fn test_prepare_pay_to_node_id() {
 #[tokio::test]
 async fn test_prepare_pay_to_node_id_wrong_network() {
     let mut ctx = wallet_ctx();
-    ctx.debit
-        .expect_unit()
-        .times(1)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     let wlt = wallet(ctx).await;
 
     let res = wlt
@@ -4104,10 +4044,7 @@ async fn test_pay_to_node_id() {
     let expected_npub = receiver.npub();
     let known_relay = RelayUrl::from_str("wss://test.example.com").unwrap();
 
-    ctx.debit
-        .expect_unit()
-        .times(2)
-        .returning(|| CurrencyUnit::Sat);
+    ctx.debit.expect_unit().returning(|| CurrencyUnit::Sat);
     ctx.client
         .expect_get_mint_keysets()
         .times(2)
@@ -8109,3 +8046,56 @@ async fn one_event_wallet() -> (
 }
 
 mod crash;
+
+fn keyset_info_in(unit: &str) -> ecash::KeySetInfo {
+    let (info, _) = core_tests::generate_random_ecash_keyset();
+    ecash::KeySetInfo {
+        unit: ecash::CurrencyUnit::new(unit).unwrap(),
+        ..ecash::KeySetInfo::from(info)
+    }
+}
+
+#[tokio::test]
+async fn restore_local_proofs_restores_only_keysets_in_the_wallet_unit() {
+    let sat = keyset_info_in("sat");
+    let eur = keyset_info_in("eur");
+    let mut ctx = wallet_ctx();
+    ctx.debit.expect_unit().return_const(CurrencyUnit::Sat);
+    let mint_keysets = vec![sat.clone(), eur];
+    ctx.client
+        .expect_get_mint_keysets()
+        .times(1)
+        .returning(move || Ok(mint_keysets.clone()));
+    let sat_id = sat.id;
+    ctx.debit
+        .expect_restore_local_proofs()
+        .times(1)
+        .withf(move |keysets_info, _| keysets_info.keys().eq([&sat_id]))
+        .returning(|_, _| Ok(crate::pocket::RestoreSummary::default()));
+    let wlt = wallet(ctx).await;
+
+    wlt.read().await.restore_local_proofs().await.unwrap();
+}
+
+#[tokio::test]
+async fn receive_token_in_another_unit_is_rejected_before_asking_the_mint() {
+    let mut ctx = wallet_ctx();
+    ctx.debit.expect_unit().return_const(CurrencyUnit::Sat);
+    // no expectation on the mint client: any call to it fails the test
+    let wlt = wallet(ctx).await;
+    let token = Token::new_bitcr(
+        to_mint_url(&url::Url::from_str("https://mint.example").unwrap()),
+        vec![],
+        None,
+        CurrencyUnit::Eur,
+    );
+
+    let err = wlt
+        .read()
+        .await
+        .receive_token(token, 123)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(err, Error::InvalidToken(_)), "{err:?}");
+}

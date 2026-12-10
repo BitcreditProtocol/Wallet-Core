@@ -130,9 +130,9 @@ impl AppState {
                         );
                     }
                 };
-                match client.get_mint_keysets().await {
+                match wallet::util::keyset_infos(&client, &w_cfg.debit).await {
                     Ok(ks) => {
-                        w_cfg.mint_keyset_infos = ks.into_iter().map(|k| (k.id, k)).collect();
+                        w_cfg.mint_keyset_infos = ks;
                     }
                     Err(e) => {
                         tracing::warn!(
@@ -1616,10 +1616,13 @@ async fn build_wallet(
         Arc::new(cl) as Arc<dyn ClowderMintConnector>
     };
 
+    // A config saved before multi-unit wallets may hold keysets of every unit of its mint
+    let mint_keyset_infos =
+        wallet::util::keysets_in_unit(w_cfg.mint_keyset_infos.into_values(), &w_cfg.debit);
     let new_wallet = wallet::Wallet::new(
         w_cfg.network,
         client,
-        w_cfg.mint_keyset_infos,
+        mint_keyset_infos,
         Arc::new(tx_repo),
         contactdb,
         Arc::new(pending_incoming_payment_request_db),
