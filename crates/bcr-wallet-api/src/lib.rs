@@ -914,6 +914,40 @@ impl AppState {
         Ok(tx_id)
     }
 
+    pub async fn wallet_mint_quotes(
+        &self,
+        wallet_id: String,
+    ) -> Result<Vec<bcr_wallet_core::types::MintQuote>> {
+        tracing::debug!("wallet_mint_quotes({wallet_id})");
+        let wallet = self.get_wallet(&wallet_id).await?;
+        let quotes = wallet.read().await.mint_quotes().await?;
+        Ok(quotes)
+    }
+
+    pub async fn wallet_mint_quote_status(
+        &self,
+        wallet_id: String,
+        quote_id: String,
+    ) -> Result<bcr_common::wire::mint::OnchainMintQuoteStatusResponse> {
+        tracing::debug!("wallet_mint_quote_status({wallet_id}, {quote_id})");
+        let qid = Uuid::from_str(&quote_id)?;
+        let wallet = self.get_wallet(&wallet_id).await?;
+        let status = wallet.read().await.mint_quote_status(qid).await?;
+        Ok(status)
+    }
+
+    pub async fn wallet_mint_config(
+        &self,
+        wallet_id: String,
+    ) -> Result<bcr_common::wire::mint::OnchainMintConfigResponse> {
+        tracing::debug!("wallet_mint_config({wallet_id})");
+        let wallet = self.get_wallet(&wallet_id).await?;
+        let mut config = wallet.read().await.mint_config().await?;
+        let threshold = bitcoin::Amount::from_sat(Self::MINT_THRESHOLD_SAT);
+        config.min_mint_threshold = config.min_mint_threshold.max(threshold);
+        Ok(config)
+    }
+
     pub async fn wallet_check_pending_mints(&self, wallet_id: String) -> Result<Vec<Uuid>> {
         tracing::debug!("wallet_check_pending_mints({wallet_id})");
         let wallet = self.held_wallet(&wallet_id).await?;

@@ -23,15 +23,16 @@ use bcr_common::{
     core::NodeId,
     ecash::{self, KeySet},
     wallet::{BitcrTokenV5, Token},
-    wire::clowder::{self as wire_clowder},
+    wire::{clowder as wire_clowder, mint as wire_mint},
 };
 use bcr_wallet_core::{
     SendSync,
     event::{ContactPaymentRequestPayload, EventEnvelope, PaymentRequestActionKind},
     types::{
-        MeltEstimation, PaymentRequest, PaymentRequestActionOrigin, PaymentRequestDirection,
-        PaymentRequestState, PaymentRequestTransition, PaymentRequestTransitionOutcome,
-        PaymentResultCallback, PaymentType, Transaction, TransactionFees, TransactionStatus,
+        MeltEstimation, MintQuote, PaymentRequest, PaymentRequestActionOrigin,
+        PaymentRequestDirection, PaymentRequestState, PaymentRequestTransition,
+        PaymentRequestTransitionOutcome, PaymentResultCallback, PaymentType, Transaction,
+        TransactionFees, TransactionStatus,
     },
     util::to_mint_url,
 };
@@ -84,6 +85,12 @@ pub trait WalletApi: SendSync {
     async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary>;
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>>;
     async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid>;
+    async fn mint_quotes(&self) -> Result<Vec<MintQuote>>;
+    async fn mint_quote_status(
+        &self,
+        quote_id: Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse>;
+    async fn mint_config(&self) -> Result<wire_mint::OnchainMintConfigResponse>;
     async fn check_pending_commitments(&self) -> Result<()>;
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult>;
     async fn protest_swap(
@@ -540,6 +547,21 @@ impl WalletApi for super::Wallet {
             .await?;
         let tx = self.mint_tx(Uuid::new_v4(), quote_id, reclaimed);
         self.store_tx(tx).await
+    }
+
+    async fn mint_quotes(&self) -> Result<Vec<MintQuote>> {
+        self.pocket.mint_quotes().await
+    }
+
+    async fn mint_quote_status(
+        &self,
+        quote_id: Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse> {
+        Ok(self.client.get_mint_onchain_quote_status(quote_id).await?)
+    }
+
+    async fn mint_config(&self) -> Result<wire_mint::OnchainMintConfigResponse> {
+        Ok(self.client.get_mint_onchain_config().await?)
     }
 
     async fn check_pending_commitments(&self) -> Result<()> {

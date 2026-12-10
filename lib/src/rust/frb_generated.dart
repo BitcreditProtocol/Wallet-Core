@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 229266189;
+  int get rustContentHash => -1565948030;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -266,11 +266,23 @@ abstract class RustLibApi extends BaseApi {
     required WalletMintRequest req,
   });
 
+  Future<WalletMintConfigResponse> crateApiWalletMintConfig({
+    required WalletRequest req,
+  });
+
   Future<MintIsOfflineResponse> crateApiWalletMintIsOffline({
     required WalletRequest req,
   });
 
   Future<MintIsRabidResponse> crateApiWalletMintIsRabid({
+    required WalletRequest req,
+  });
+
+  Future<WalletMintQuoteStatusResponse> crateApiWalletMintQuoteStatus({
+    required WalletMintQuoteRequest req,
+  });
+
+  Future<WalletMintQuotesResponse> crateApiWalletMintQuotes({
     required WalletRequest req,
   });
 
@@ -340,7 +352,7 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<WalletReclaimMintResponse> crateApiWalletReclaimMint({
-    required WalletReclaimMintRequest req,
+    required WalletMintQuoteRequest req,
   });
 
   Future<WalletReclaimTransactionResponse> crateApiWalletReclaimTransaction({
@@ -2061,7 +2073,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "wallet_mint", argNames: ["req"]);
 
   @override
-  Future<MintIsOfflineResponse> crateApiWalletMintIsOffline({
+  Future<WalletMintConfigResponse> crateApiWalletMintConfig({
     required WalletRequest req,
   }) {
     return handler.executeNormal(
@@ -2073,6 +2085,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 53,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_wallet_mint_config_response,
+          decodeErrorData: sse_decode_wallet_error,
+        ),
+        constMeta: kCrateApiWalletMintConfigConstMeta,
+        argValues: [req],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWalletMintConfigConstMeta =>
+      const TaskConstMeta(debugName: "wallet_mint_config", argNames: ["req"]);
+
+  @override
+  Future<MintIsOfflineResponse> crateApiWalletMintIsOffline({
+    required WalletRequest req,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_wallet_request(req, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2105,7 +2147,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2124,6 +2166,69 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "wallet_mint_is_rabid", argNames: ["req"]);
 
   @override
+  Future<WalletMintQuoteStatusResponse> crateApiWalletMintQuoteStatus({
+    required WalletMintQuoteRequest req,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_wallet_mint_quote_request(req, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 56,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_wallet_mint_quote_status_response,
+          decodeErrorData: sse_decode_wallet_error,
+        ),
+        constMeta: kCrateApiWalletMintQuoteStatusConstMeta,
+        argValues: [req],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWalletMintQuoteStatusConstMeta =>
+      const TaskConstMeta(
+        debugName: "wallet_mint_quote_status",
+        argNames: ["req"],
+      );
+
+  @override
+  Future<WalletMintQuotesResponse> crateApiWalletMintQuotes({
+    required WalletRequest req,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_box_autoadd_wallet_request(req, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 57,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_wallet_mint_quotes_response,
+          decodeErrorData: sse_decode_wallet_error,
+        ),
+        constMeta: kCrateApiWalletMintQuotesConstMeta,
+        argValues: [req],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiWalletMintQuotesConstMeta =>
+      const TaskConstMeta(debugName: "wallet_mint_quotes", argNames: ["req"]);
+
+  @override
   Future<WalletTransactionIdResponse> crateApiWalletPay({
     required WalletPayRequest req,
   }) {
@@ -2135,7 +2240,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 58,
             port: port_,
           );
         },
@@ -2168,7 +2273,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2198,7 +2303,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 57,
+            funcId: 60,
             port: port_,
           );
         },
@@ -2231,7 +2336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 61,
             port: port_,
           );
         },
@@ -2267,7 +2372,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 62,
             port: port_,
           );
         },
@@ -2302,7 +2407,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 63,
             port: port_,
           );
         },
@@ -2334,7 +2439,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 64,
             port: port_,
           );
         },
@@ -2367,7 +2472,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 65,
             port: port_,
           );
         },
@@ -2403,7 +2508,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 66,
             port: port_,
           );
         },
@@ -2440,7 +2545,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 67,
             port: port_,
           );
         },
@@ -2476,7 +2581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 65,
+            funcId: 68,
             port: port_,
           );
         },
@@ -2512,7 +2617,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 66,
+            funcId: 69,
             port: port_,
           );
         },
@@ -2545,7 +2650,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 67,
+            funcId: 70,
             port: port_,
           );
         },
@@ -2575,7 +2680,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 68,
+            funcId: 71,
             port: port_,
           );
         },
@@ -2605,7 +2710,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 69,
+            funcId: 72,
             port: port_,
           );
         },
@@ -2635,7 +2740,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 70,
+            funcId: 73,
             port: port_,
           );
         },
@@ -2655,17 +2760,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<WalletReclaimMintResponse> crateApiWalletReclaimMint({
-    required WalletReclaimMintRequest req,
+    required WalletMintQuoteRequest req,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_box_autoadd_wallet_reclaim_mint_request(req, serializer);
+          sse_encode_box_autoadd_wallet_mint_quote_request(req, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 71,
+            funcId: 74,
             port: port_,
           );
         },
@@ -2698,7 +2803,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 72,
+            funcId: 75,
             port: port_,
           );
         },
@@ -2730,7 +2835,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 73,
+            funcId: 76,
             port: port_,
           );
         },
@@ -2767,7 +2872,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 74,
+            funcId: 77,
             port: port_,
           );
         },
@@ -2800,7 +2905,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 75,
+            funcId: 78,
             port: port_,
           );
         },
@@ -2833,7 +2938,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 76,
+            funcId: 79,
             port: port_,
           );
         },
@@ -2870,7 +2975,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 77,
+            funcId: 80,
             port: port_,
           );
         },
@@ -2901,7 +3006,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 78,
+            funcId: 81,
             port: port_,
           );
         },
@@ -2935,7 +3040,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 79,
+            funcId: 82,
             port: port_,
           );
         },
@@ -2973,7 +3078,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 80,
+            funcId: 83,
             port: port_,
           );
         },
@@ -3007,7 +3112,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 84,
             port: port_,
           );
         },
@@ -3037,7 +3142,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 85,
             port: port_,
           );
         },
@@ -3070,7 +3175,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 86,
             port: port_,
           );
         },
@@ -3113,7 +3218,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 87,
             port: port_,
           );
         },
@@ -3147,7 +3252,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 88,
             port: port_,
           );
         },
@@ -3177,7 +3282,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 89,
             port: port_,
           );
         },
@@ -3641,6 +3746,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WalletMintQuoteRequest dco_decode_box_autoadd_wallet_mint_quote_request(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_wallet_mint_quote_request(raw);
+  }
+
+  @protected
   WalletMintRequest dco_decode_box_autoadd_wallet_mint_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_wallet_mint_request(raw);
@@ -3762,14 +3875,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_wallet_receive_request(raw);
-  }
-
-  @protected
-  WalletReclaimMintRequest dco_decode_box_autoadd_wallet_reclaim_mint_request(
-    dynamic raw,
-  ) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return dco_decode_wallet_reclaim_mint_request(raw);
   }
 
   @protected
@@ -4224,6 +4329,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (raw as List<dynamic>)
         .map(dco_decode_wallet_estimate_melt_fee_rate)
         .toList();
+  }
+
+  @protected
+  List<WalletMintDeposit> dco_decode_list_wallet_mint_deposit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_wallet_mint_deposit).toList();
+  }
+
+  @protected
+  List<WalletMintQuote> dco_decode_list_wallet_mint_quote(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_wallet_mint_quote).toList();
   }
 
   @protected
@@ -5085,6 +5202,95 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WalletMintConfigResponse dco_decode_wallet_mint_config_response(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return WalletMintConfigResponse(
+      minAmount: dco_decode_u_64(arr[0]),
+      quoteExpirySeconds: dco_decode_u_64(arr[1]),
+      minConfirmations: dco_decode_u_32(arr[2]),
+      reclaimFee: dco_decode_u_64(arr[3]),
+    );
+  }
+
+  @protected
+  WalletMintDeposit dco_decode_wallet_mint_deposit(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return WalletMintDeposit(
+      txid: dco_decode_String(arr[0]),
+      amount: dco_decode_u_64(arr[1]),
+      confirmations: dco_decode_u_32(arr[2]),
+      counted: dco_decode_bool(arr[3]),
+    );
+  }
+
+  @protected
+  WalletMintQuote dco_decode_wallet_mint_quote(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WalletMintQuote(
+      quoteId: dco_decode_String(arr[0]),
+      amount: dco_decode_u_64(arr[1]),
+      address: dco_decode_String(arr[2]),
+      expiry: dco_decode_u_64(arr[3]),
+      minted: dco_decode_bool(arr[4]),
+    );
+  }
+
+  @protected
+  WalletMintQuoteRequest dco_decode_wallet_mint_quote_request(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return WalletMintQuoteRequest(
+      walletId: dco_decode_String(arr[0]),
+      quoteId: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  WalletMintQuoteState dco_decode_wallet_mint_quote_state(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return WalletMintQuoteState.values[raw as int];
+  }
+
+  @protected
+  WalletMintQuoteStatusResponse dco_decode_wallet_mint_quote_status_response(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WalletMintQuoteStatusResponse(
+      state: dco_decode_wallet_mint_quote_state(arr[0]),
+      amount: dco_decode_u_64(arr[1]),
+      expiry: dco_decode_u_64(arr[2]),
+      deposits: dco_decode_list_wallet_mint_deposit(arr[3]),
+      uncredited: dco_decode_u_64(arr[4]),
+    );
+  }
+
+  @protected
+  WalletMintQuotesResponse dco_decode_wallet_mint_quotes_response(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return WalletMintQuotesResponse(
+      quotes: dco_decode_list_wallet_mint_quote(arr[0]),
+    );
+  }
+
+  @protected
   WalletMintRequest dco_decode_wallet_mint_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -5416,18 +5622,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return WalletReceiveRequest(
       walletId: dco_decode_String(arr[0]),
       token: dco_decode_String(arr[1]),
-    );
-  }
-
-  @protected
-  WalletReclaimMintRequest dco_decode_wallet_reclaim_mint_request(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return WalletReclaimMintRequest(
-      walletId: dco_decode_String(arr[0]),
-      quoteId: dco_decode_String(arr[1]),
     );
   }
 
@@ -6060,6 +6254,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WalletMintQuoteRequest sse_decode_box_autoadd_wallet_mint_quote_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_wallet_mint_quote_request(deserializer));
+  }
+
+  @protected
   WalletMintRequest sse_decode_box_autoadd_wallet_mint_request(
     SseDeserializer deserializer,
   ) {
@@ -6197,14 +6399,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_wallet_receive_request(deserializer));
-  }
-
-  @protected
-  WalletReclaimMintRequest sse_decode_box_autoadd_wallet_reclaim_mint_request(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return (sse_decode_wallet_reclaim_mint_request(deserializer));
   }
 
   @protected
@@ -6809,6 +7003,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <WalletEstimateMeltFeeRate>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_wallet_estimate_melt_fee_rate(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WalletMintDeposit> sse_decode_list_wallet_mint_deposit(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WalletMintDeposit>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_wallet_mint_deposit(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WalletMintQuote> sse_decode_list_wallet_mint_quote(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WalletMintQuote>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_wallet_mint_quote(deserializer));
     }
     return ans_;
   }
@@ -7766,6 +7988,104 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WalletMintConfigResponse sse_decode_wallet_mint_config_response(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_minAmount = sse_decode_u_64(deserializer);
+    var var_quoteExpirySeconds = sse_decode_u_64(deserializer);
+    var var_minConfirmations = sse_decode_u_32(deserializer);
+    var var_reclaimFee = sse_decode_u_64(deserializer);
+    return WalletMintConfigResponse(
+      minAmount: var_minAmount,
+      quoteExpirySeconds: var_quoteExpirySeconds,
+      minConfirmations: var_minConfirmations,
+      reclaimFee: var_reclaimFee,
+    );
+  }
+
+  @protected
+  WalletMintDeposit sse_decode_wallet_mint_deposit(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_txid = sse_decode_String(deserializer);
+    var var_amount = sse_decode_u_64(deserializer);
+    var var_confirmations = sse_decode_u_32(deserializer);
+    var var_counted = sse_decode_bool(deserializer);
+    return WalletMintDeposit(
+      txid: var_txid,
+      amount: var_amount,
+      confirmations: var_confirmations,
+      counted: var_counted,
+    );
+  }
+
+  @protected
+  WalletMintQuote sse_decode_wallet_mint_quote(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_quoteId = sse_decode_String(deserializer);
+    var var_amount = sse_decode_u_64(deserializer);
+    var var_address = sse_decode_String(deserializer);
+    var var_expiry = sse_decode_u_64(deserializer);
+    var var_minted = sse_decode_bool(deserializer);
+    return WalletMintQuote(
+      quoteId: var_quoteId,
+      amount: var_amount,
+      address: var_address,
+      expiry: var_expiry,
+      minted: var_minted,
+    );
+  }
+
+  @protected
+  WalletMintQuoteRequest sse_decode_wallet_mint_quote_request(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_walletId = sse_decode_String(deserializer);
+    var var_quoteId = sse_decode_String(deserializer);
+    return WalletMintQuoteRequest(walletId: var_walletId, quoteId: var_quoteId);
+  }
+
+  @protected
+  WalletMintQuoteState sse_decode_wallet_mint_quote_state(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return WalletMintQuoteState.values[inner];
+  }
+
+  @protected
+  WalletMintQuoteStatusResponse sse_decode_wallet_mint_quote_status_response(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_state = sse_decode_wallet_mint_quote_state(deserializer);
+    var var_amount = sse_decode_u_64(deserializer);
+    var var_expiry = sse_decode_u_64(deserializer);
+    var var_deposits = sse_decode_list_wallet_mint_deposit(deserializer);
+    var var_uncredited = sse_decode_u_64(deserializer);
+    return WalletMintQuoteStatusResponse(
+      state: var_state,
+      amount: var_amount,
+      expiry: var_expiry,
+      deposits: var_deposits,
+      uncredited: var_uncredited,
+    );
+  }
+
+  @protected
+  WalletMintQuotesResponse sse_decode_wallet_mint_quotes_response(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_quotes = sse_decode_list_wallet_mint_quote(deserializer);
+    return WalletMintQuotesResponse(quotes: var_quotes);
+  }
+
+  @protected
   WalletMintRequest sse_decode_wallet_mint_request(
     SseDeserializer deserializer,
   ) {
@@ -8079,19 +8399,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_walletId = sse_decode_String(deserializer);
     var var_token = sse_decode_String(deserializer);
     return WalletReceiveRequest(walletId: var_walletId, token: var_token);
-  }
-
-  @protected
-  WalletReclaimMintRequest sse_decode_wallet_reclaim_mint_request(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_walletId = sse_decode_String(deserializer);
-    var var_quoteId = sse_decode_String(deserializer);
-    return WalletReclaimMintRequest(
-      walletId: var_walletId,
-      quoteId: var_quoteId,
-    );
   }
 
   @protected
@@ -8782,6 +9089,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_wallet_mint_quote_request(
+    WalletMintQuoteRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_wallet_mint_quote_request(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_wallet_mint_request(
     WalletMintRequest self,
     SseSerializer serializer,
@@ -8926,15 +9242,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_wallet_receive_request(self, serializer);
-  }
-
-  @protected
-  void sse_encode_box_autoadd_wallet_reclaim_mint_request(
-    WalletReclaimMintRequest self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_wallet_reclaim_mint_request(self, serializer);
   }
 
   @protected
@@ -9452,6 +9759,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_wallet_estimate_melt_fee_rate(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_wallet_mint_deposit(
+    List<WalletMintDeposit> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_wallet_mint_deposit(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_wallet_mint_quote(
+    List<WalletMintQuote> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_wallet_mint_quote(item, serializer);
     }
   }
 
@@ -10253,6 +10584,84 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_wallet_mint_config_response(
+    WalletMintConfigResponse self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.minAmount, serializer);
+    sse_encode_u_64(self.quoteExpirySeconds, serializer);
+    sse_encode_u_32(self.minConfirmations, serializer);
+    sse_encode_u_64(self.reclaimFee, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_mint_deposit(
+    WalletMintDeposit self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.txid, serializer);
+    sse_encode_u_64(self.amount, serializer);
+    sse_encode_u_32(self.confirmations, serializer);
+    sse_encode_bool(self.counted, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_mint_quote(
+    WalletMintQuote self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.quoteId, serializer);
+    sse_encode_u_64(self.amount, serializer);
+    sse_encode_String(self.address, serializer);
+    sse_encode_u_64(self.expiry, serializer);
+    sse_encode_bool(self.minted, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_mint_quote_request(
+    WalletMintQuoteRequest self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.walletId, serializer);
+    sse_encode_String(self.quoteId, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_mint_quote_state(
+    WalletMintQuoteState self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_mint_quote_status_response(
+    WalletMintQuoteStatusResponse self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_wallet_mint_quote_state(self.state, serializer);
+    sse_encode_u_64(self.amount, serializer);
+    sse_encode_u_64(self.expiry, serializer);
+    sse_encode_list_wallet_mint_deposit(self.deposits, serializer);
+    sse_encode_u_64(self.uncredited, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_mint_quotes_response(
+    WalletMintQuotesResponse self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_wallet_mint_quote(self.quotes, serializer);
+  }
+
+  @protected
   void sse_encode_wallet_mint_request(
     WalletMintRequest self,
     SseSerializer serializer,
@@ -10517,16 +10926,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.walletId, serializer);
     sse_encode_String(self.token, serializer);
-  }
-
-  @protected
-  void sse_encode_wallet_reclaim_mint_request(
-    WalletReclaimMintRequest self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.walletId, serializer);
-    sse_encode_String(self.quoteId, serializer);
   }
 
   @protected

@@ -23,8 +23,8 @@ use bcr_common::{
     },
 };
 use bcr_wallet_core::types::{
-    ForeignMintProof, ForeignMintProofReason, MeltSummary, MintSummary, Seed, SendSummary,
-    Transaction, TransactionFees,
+    ForeignMintProof, ForeignMintProofReason, MeltSummary, MintQuote, MintSummary, Seed,
+    SendSummary, Transaction, TransactionFees,
 };
 use bcr_wallet_persistence::{
     ExchangeRecord, MeltCommitmentRecord, MintMeltRepository, PocketRepository,
@@ -101,6 +101,7 @@ pub trait UnitPocketApi: super::PocketApi {
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<CheckPendingMintResult>;
+    async fn mint_quotes(&self) -> Result<Vec<MintQuote>>;
     async fn protest_mint(
         &self,
         qid: Uuid,
@@ -1557,6 +1558,18 @@ impl UnitPocketApi for Pocket {
             fee: Amount::ZERO,
             ys,
         })
+    }
+
+    async fn mint_quotes(&self) -> Result<Vec<MintQuote>> {
+        let mut quotes = Vec::new();
+        for qid in self.mdb.list_mints().await? {
+            let record = self.mdb.load_mint(qid).await?;
+            quotes.push(MintQuote {
+                minted: record.premint.secrets.is_empty(),
+                summary: record.summary,
+            });
+        }
+        Ok(quotes)
     }
 
     async fn check_pending_commitments(
@@ -3814,11 +3827,15 @@ mod tests {
         mdb.expect_load_mint()
             .returning(move |_| Ok(minted_record(uuid, info.id, secret)));
 
-        let res = pocket(Arc::new(MockPocketRepository::new()), Arc::new(mdb))
+        let pocket = pocket(Arc::new(MockPocketRepository::new()), Arc::new(mdb));
+        let res = pocket
             .check_pending_mints(Arc::new(MockClowderMintConnector::new()))
             .await
             .unwrap();
         assert!(res.is_empty());
+        let quotes = pocket.mint_quotes().await.unwrap();
+        assert!(quotes[0].minted);
+        assert_eq!(quotes[0].summary.quote_id, uuid);
     }
 
     #[tokio::test]

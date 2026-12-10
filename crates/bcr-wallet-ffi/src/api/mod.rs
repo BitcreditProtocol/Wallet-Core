@@ -730,7 +730,7 @@ pub async fn wallet_check_pending_mints(
 
 #[frb]
 pub async fn wallet_reclaim_mint(
-    req: WalletReclaimMintRequest,
+    req: WalletMintQuoteRequest,
 ) -> Result<WalletReclaimMintResponse, WalletError> {
     let app_state = get_app_state().await;
     let tx_id = app_state
@@ -738,6 +738,71 @@ pub async fn wallet_reclaim_mint(
         .await?;
     Ok(WalletReclaimMintResponse {
         tx_id: tx_id.to_string(),
+    })
+}
+
+#[frb]
+pub async fn wallet_mint_quotes(
+    req: WalletRequest,
+) -> Result<WalletMintQuotesResponse, WalletError> {
+    let app_state = get_app_state().await;
+    let quotes = app_state.wallet_mint_quotes(req.wallet_id).await?;
+    Ok(WalletMintQuotesResponse {
+        quotes: quotes
+            .into_iter()
+            .map(|quote| WalletMintQuote {
+                quote_id: quote.summary.quote_id.to_string(),
+                amount: quote.summary.amount.to_sat(),
+                address: quote.summary.address.assume_checked().to_string(),
+                expiry: quote.summary.expiry,
+                minted: quote.minted,
+            })
+            .collect(),
+    })
+}
+
+#[frb]
+pub async fn wallet_mint_quote_status(
+    req: WalletMintQuoteRequest,
+) -> Result<WalletMintQuoteStatusResponse, WalletError> {
+    use bcr_common::wire::mint::OnchainMintQuoteState;
+    let app_state = get_app_state().await;
+    let status = app_state
+        .wallet_mint_quote_status(req.wallet_id, req.quote_id)
+        .await?;
+    Ok(WalletMintQuoteStatusResponse {
+        state: match status.state {
+            OnchainMintQuoteState::Open => WalletMintQuoteState::Open,
+            OnchainMintQuoteState::Minted => WalletMintQuoteState::Minted,
+            OnchainMintQuoteState::Expired => WalletMintQuoteState::Expired,
+        },
+        amount: status.payment_amount.to_sat(),
+        expiry: status.expiry,
+        deposits: status
+            .deposits
+            .into_iter()
+            .map(|deposit| WalletMintDeposit {
+                txid: deposit.txid.to_string(),
+                amount: deposit.amount.to_sat(),
+                confirmations: deposit.confirmations,
+                counted: deposit.counted,
+            })
+            .collect(),
+        uncredited: status.uncredited.to_sat(),
+    })
+}
+
+#[frb]
+pub async fn wallet_mint_config(
+    req: WalletRequest,
+) -> Result<WalletMintConfigResponse, WalletError> {
+    let app_state = get_app_state().await;
+    let config = app_state.wallet_mint_config(req.wallet_id).await?;
+    Ok(WalletMintConfigResponse {
+        min_amount: config.min_mint_threshold.to_sat(),
+        quote_expiry_seconds: config.mint_quote_expiry_seconds,
+        min_confirmations: config.min_confirmations,
+        reclaim_fee: config.reclaim_fee.to_sat(),
     })
 }
 
@@ -2394,7 +2459,7 @@ pub struct WalletCheckPendingMintsResponse {
 }
 
 #[derive(Debug, Clone)]
-pub struct WalletReclaimMintRequest {
+pub struct WalletMintQuoteRequest {
     pub wallet_id: String,
     pub quote_id: String,
 }
@@ -2402,6 +2467,52 @@ pub struct WalletReclaimMintRequest {
 #[derive(Debug, Clone)]
 pub struct WalletReclaimMintResponse {
     pub tx_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletMintQuote {
+    pub quote_id: String,
+    pub amount: u64,
+    pub address: String,
+    pub expiry: u64,
+    pub minted: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletMintQuotesResponse {
+    pub quotes: Vec<WalletMintQuote>,
+}
+
+#[derive(Debug, Clone)]
+pub enum WalletMintQuoteState {
+    Open,
+    Minted,
+    Expired,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletMintDeposit {
+    pub txid: String,
+    pub amount: u64,
+    pub confirmations: u32,
+    pub counted: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletMintQuoteStatusResponse {
+    pub state: WalletMintQuoteState,
+    pub amount: u64,
+    pub expiry: u64,
+    pub deposits: Vec<WalletMintDeposit>,
+    pub uncredited: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletMintConfigResponse {
+    pub min_amount: u64,
+    pub quote_expiry_seconds: u64,
+    pub min_confirmations: u32,
+    pub reclaim_fee: u64,
 }
 
 #[derive(Debug, Clone)]

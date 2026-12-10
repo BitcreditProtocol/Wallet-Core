@@ -78,6 +78,13 @@ pub struct MintSummary {
     pub expiry: u64,
 }
 
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct MintQuote {
+    #[serde(flatten)]
+    pub summary: MintSummary,
+    pub minted: bool,
+}
+
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum PaymentRequestState {
     Pending,
