@@ -220,6 +220,12 @@ impl Pocket {
         }
     }
 
+    /// Whether `info` is a keyset of this pocket's unit. Wallets hand pockets the keysets of
+    /// every unit their mint offers, so each pocket keeps to its own.
+    fn holds(&self, info: &KeySetInfo) -> bool {
+        cashu::CurrencyUnit::from(info.unit) == self.unit
+    }
+
     /// Stores the proofs refunding `record` as foreign mint proofs of its alpha, then deletes
     /// it. Returns false, keeping it, while its unanswered lock swap's outcome is unknown.
     async fn refund_exchange(
@@ -343,7 +349,7 @@ impl Pocket {
     ) -> Result<HashMap<ecash::Id, &'a KeySetInfo>> {
         let infos = collect_keyset_infos_from_proofs(inputs.iter(), keysets_info)?;
         for info in infos.values() {
-            if cashu::CurrencyUnit::from(info.unit) != self.unit {
+            if !self.holds(info) {
                 return Err(Error::InvalidCurrencyUnit(info.unit.clone().to_string()));
             }
             if !info.active {
@@ -797,9 +803,13 @@ impl super::PocketApi for Pocket {
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<RestoreSummary> {
         let mut total_recovered = RestoreSummary::default();
-        for kid in keysets_info.keys() {
+        for kid in keysets_info
+            .values()
+            .filter(|k| self.holds(k))
+            .map(|k| k.id)
+        {
             total_recovered +=
-                restore::restore_keysetid(&self.seed, *kid, &client, self.pdb.as_ref()).await?;
+                restore::restore_keysetid(&self.seed, kid, &client, self.pdb.as_ref()).await?;
         }
         Ok(total_recovered)
     }
@@ -1332,11 +1342,7 @@ impl UnitPocketApi for Pocket {
         // find debit keyset
         let active_info = keysets_info
             .values()
-            .filter(|info| {
-                cashu::CurrencyUnit::from(info.unit) == self.unit
-                    && info.active
-                    && info.final_expiry.is_none()
-            })
+            .filter(|info| self.holds(info) && info.active && info.final_expiry.is_none())
             .min_by_key(|info| info.id);
         let Some(active_info) = active_info else {
             return Err(Error::NoActiveKeyset);
@@ -1750,6 +1756,33 @@ mod tests {
             .unwrap()
             .to_seed("");
         super::Pocket::new(unit, pdb, mdb, seed, Arc::new(test_beta_provider()))
+    }
+
+    #[tokio::test]
+    async fn restore_local_proofs_skips_keysets_in_other_units() {
+        let (sat_info, _) = core_tests::generate_random_ecash_keyset();
+        let (eur_info, _) = core_tests::generate_random_ecash_keyset();
+        let sat = KeySetInfo::from(sat_info);
+        let eur = KeySetInfo {
+            unit: ecash::CurrencyUnit::new("eur").unwrap(),
+            ..KeySetInfo::from(eur_info)
+        };
+        let sat_id: cashu::Id = sat.id.into();
+        let keysets_info = HashMap::from([(sat.id, sat), (eur.id, eur)]);
+        let mut client = MockClowderMintConnector::new();
+        client
+            .expect_post_restore()
+            .withf(move |req| req.outputs.iter().all(|o| o.keyset_id == sat_id))
+            .returning(|_| Ok(vec![]));
+        let pocket = pocket(
+            Arc::new(MockPocketRepository::new()),
+            Arc::new(MockMintMeltRepository::new()),
+        );
+
+        pocket
+            .restore_local_proofs(&keysets_info, Arc::new(client))
+            .await
+            .unwrap();
     }
 
     fn pocket_with_beta(
