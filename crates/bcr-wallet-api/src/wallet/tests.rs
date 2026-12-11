@@ -8108,4 +8108,40 @@ async fn one_event_wallet() -> (
     (wallet(ctx).await, stored)
 }
 
+#[tokio::test]
+async fn mint_without_an_amount_names_the_mint_minimum() {
+    let mut ctx = wallet_ctx();
+    let minimum = bitcoin::Amount::from_sat(1000);
+    ctx.client
+        .expect_get_mint_onchain_config()
+        .times(1)
+        .returning(move || {
+            Ok(bcr_common::wire::mint::OnchainMintConfigResponse {
+                min_mint_threshold: minimum,
+                mint_quote_expiry_seconds: 0,
+                min_confirmations: 1,
+                reclaim_fee: bitcoin::Amount::ZERO,
+            })
+        });
+    ctx.client
+        .expect_get_mint_keysets()
+        .returning(|| Ok(vec![]));
+    ctx.pocket
+        .expect_mint_onchain()
+        .withf(move |amount, _, _| *amount == minimum)
+        .times(1)
+        .returning(|amount, _, _| {
+            Ok(bcr_wallet_core::types::MintSummary {
+                quote_id: Uuid::new_v4(),
+                amount,
+                address: "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0"
+                    .parse()
+                    .unwrap(),
+                expiry: 0,
+            })
+        });
+    let summary = wallet(ctx).await.read().await.mint(None).await.unwrap();
+    assert_eq!(summary.amount, minimum);
+}
+
 mod crash;

@@ -520,6 +520,10 @@ impl WalletApi for super::Wallet {
     }
 
     async fn mint(&self, amount: Option<bitcoin::Amount>) -> Result<MintSummary> {
+        let amount = match amount {
+            Some(amount) => amount,
+            None => self.mint_config().await?.min_mint_threshold,
+        };
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
         let summary = self
             .pocket
