@@ -449,7 +449,7 @@ impl AppState {
         tracing::debug!("wallet_currency_unit({wallet_id})");
         let wallet = self.get_wallet(&wallet_id).await?;
         Ok(WalletCurrencyUnit {
-            unit: wallet.read().await.debit_unit().to_string(),
+            unit: wallet.read().await.unit().to_string(),
         })
     }
 
@@ -495,7 +495,7 @@ impl AppState {
         tracing::debug!("wallet_prepare_pay_by_token({wallet_id}, {amount}, {description:?})");
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.debit_unit();
+        let unit = wallet.read().await.unit();
 
         let summary = wallet
             .read()
@@ -536,7 +536,7 @@ impl AppState {
         );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.debit_unit();
+        let unit = wallet.read().await.unit();
         let contact_id = Uuid::from_str(&contact_id)?;
 
         let summary = wallet
@@ -571,7 +571,7 @@ impl AppState {
         );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.debit_unit();
+        let unit = wallet.read().await.unit();
         let node_id = NodeId::from_str(&node_id)?;
 
         let summary = wallet
@@ -605,7 +605,7 @@ impl AppState {
         );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.debit_unit();
+        let unit = wallet.read().await.unit();
         let (payment_request_id, payment_request) = wallet
             .read()
             .await
@@ -656,7 +656,7 @@ impl AppState {
         let contact_id = Uuid::from_str(&contact_id)?;
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.debit_unit();
+        let unit = wallet.read().await.unit();
         let payment_req_id = wallet
             .read()
             .await
@@ -679,7 +679,7 @@ impl AppState {
         let node_id = NodeId::from_str(&node_id)?;
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.debit_unit();
+        let unit = wallet.read().await.unit();
         let payment_req_id = wallet
             .read()
             .await
@@ -1516,7 +1516,7 @@ async fn create_new_wallet(
         .filter(|b| b.clowder_id != clowder_id)
         .map(|b| b.url)
         .collect();
-    // Attempt to find debit unit in the given keysets
+    // Attempt to find the Sat unit in the given keysets
     let currencies = keyset_infos
         .values()
         .map(|k| CurrencyUnit::from(k.unit))
@@ -1526,10 +1526,10 @@ async fn create_new_wallet(
             "Mint supports more than 1 currency, not supported yet".into(),
         ));
     }
-    let debit_unit = currencies.iter().find(|unit| *unit == &CurrencyUnit::Sat);
+    let unit = currencies.iter().find(|u| *u == &CurrencyUnit::Sat);
 
-    let debit_unit = match debit_unit {
-        Some(du) => du,
+    let unit = match unit {
+        Some(u) => u,
         None => {
             let currencies = currencies.iter().cloned().collect();
             return Err(Error::NoDebitCurrencyInMint(currencies));
@@ -1545,7 +1545,7 @@ async fn create_new_wallet(
         mint: cfg.default_mint_url,
         mint_keyset_infos: keyset_infos,
         clowder_id,
-        debit: debit_unit.to_owned(),
+        unit: unit.to_owned(),
         pub_key: keypair.public_key(),
         betas,
         nostr_relays: cfg.nostr_relays,
@@ -1578,8 +1578,8 @@ async fn build_wallet(
     events: EventBus,
 ) -> Result<Arc<RwLock<wallet::Wallet>>> {
     // building wallet dbs
-    let (tx_repo, debitdb, mintmeltdb, nostrdb, pending_incoming_payment_request_db) =
-        build_wallet_dbs(db_version, &w_cfg.wallet_id, &w_cfg.debit, db, seed).await?;
+    let (tx_repo, pocketdb, mintmeltdb, nostrdb, pending_incoming_payment_request_db) =
+        build_wallet_dbs(db_version, &w_cfg.wallet_id, &w_cfg.unit, db, seed).await?;
 
     let nostr_repo = Arc::new(nostrdb);
     let nostr_event_channel = NostrEventChannel::new();
@@ -1590,7 +1590,7 @@ async fn build_wallet(
     );
     let nostr_transport = nostr::Transport::new(nostr_cl, nostr_repo.clone());
 
-    // building the debit pocket
+    // building the pocket
     let mut beta_clients = BTreeMap::<url::Url, Arc<dyn ClowderMintConnector>>::new();
     for beta in w_cfg.betas.clone() {
         let beta_client = HttpClientExt::new(beta.clone(), mint_timeouts);
@@ -1602,10 +1602,10 @@ async fn build_wallet(
         w_cfg.clowder_id,
     )?);
 
-    let debitdb = Arc::new(debitdb);
-    let debit_pocket = Box::new(pocket::debit::Pocket::new(
-        w_cfg.debit.clone(),
-        debitdb.clone(),
+    let pocketdb = Arc::new(pocketdb);
+    let pocket = Box::new(pocket::unit::Pocket::new(
+        w_cfg.unit.clone(),
+        pocketdb.clone(),
         Arc::new(mintmeltdb),
         seed,
         beta_provider,
@@ -1623,8 +1623,8 @@ async fn build_wallet(
         Arc::new(tx_repo),
         contactdb,
         Arc::new(pending_incoming_payment_request_db),
-        debit_pocket,
-        debitdb,
+        pocket,
+        pocketdb,
         w_cfg.name,
         w_cfg.wallet_id,
         w_cfg.pub_key,

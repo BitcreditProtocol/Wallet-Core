@@ -80,7 +80,7 @@ impl std::convert::From<WalletConfig> for StoredWalletPayloadV1 {
             mint_keyset_infos: wallet.mint_keyset_infos,
             clowder_id: wallet.clowder_id,
             pub_key: wallet.pub_key,
-            debit: wallet.debit,
+            debit: wallet.unit,
             betas: wallet.betas,
             nostr_relays: wallet.nostr_relays,
         }
@@ -97,7 +97,7 @@ impl std::convert::From<StoredWalletPayloadV1> for WalletConfig {
             mint_keyset_infos: wallet.mint_keyset_infos,
             clowder_id: wallet.clowder_id,
             pub_key: wallet.pub_key,
-            debit: wallet.debit,
+            unit: wallet.debit,
             betas: wallet.betas,
             nostr_relays: wallet.nostr_relays,
         }
@@ -287,7 +287,7 @@ mod tests {
             mint_keyset_infos: HashMap::new(),
             clowder_id: test_clowder_id,
             pub_key: test_pub_key(),
-            debit: CurrencyUnit::Sat,
+            unit: CurrencyUnit::Sat,
             betas: vec![],
             nostr_relays: vec![],
         }

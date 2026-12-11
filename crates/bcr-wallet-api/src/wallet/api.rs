@@ -4,7 +4,7 @@ use crate::{
     events::WalletEventKind,
     pocket::{
         RandomBetaProvider,
-        debit::{MeltProtestResult, ProtestResult},
+        unit::{MeltProtestResult, ProtestResult},
     },
     types::{MintSummary, PaymentSummary, WalletConfig},
     wallet::{
@@ -204,7 +204,7 @@ impl WalletApi for super::Wallet {
             wallet_id: self.id.clone(),
             name: self.name.clone(),
             network: self.network,
-            debit: self.debit.unit(),
+            unit: self.pocket.unit(),
             mint: self.client.mint_url().to_owned(),
             mint_keyset_infos: self.mint_keyset_infos.clone(),
             clowder_id: self.clowder_id,
@@ -256,7 +256,7 @@ impl WalletApi for super::Wallet {
         let infos = self.get_wallet_mint_keyset_infos().await?;
 
         let m_summary = self
-            .debit
+            .pocket
             .prepare_onchain_melt(
                 address.assume_checked().to_string(),
                 amount.to_sat(),
@@ -349,7 +349,7 @@ impl WalletApi for super::Wallet {
             ptype,
             memo,
         } = p_ref;
-        if unit != self.debit.unit() {
+        if unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
         match ptype {
@@ -372,12 +372,12 @@ impl WalletApi for super::Wallet {
 
                 let (proofs, token, _reservation) = {
                     let (p, reservation) = self
-                        .debit
+                        .pocket
                         .send_proofs(request_id, &infos, self.client.clone(), self.swap_config())
                         .await?;
                     let mut token = BitcrTokenV5::new(
                         self.clowder_node_id(),
-                        self.debit.unit(),
+                        self.pocket.unit(),
                         p.values().map(|p| p.to_owned().into()).collect(),
                     )
                     .with_mint_url(to_mint_url(self.client.mint_url()).to_string());
@@ -414,7 +414,7 @@ impl WalletApi for super::Wallet {
             }
             WalletPaymentType::OnChain => {
                 let (btc_tx_id, melt_quote_id, proofs, _reservation) = self
-                    .debit
+                    .pocket
                     .pay_onchain_melt(request_id, self.client.clone())
                     .await?;
                 let (ys, proofs): (Vec<cashu::PublicKey>, Vec<cashu::Proof>) =
@@ -450,7 +450,7 @@ impl WalletApi for super::Wallet {
                 let relays = self.resolve_relays_for_node(&node_id).await;
 
                 let (proofs, _reservation) = self
-                    .debit
+                    .pocket
                     .send_proofs(request_id, &infos, self.client.clone(), self.swap_config())
                     .await?;
                 let (ys, proofs): (Vec<cashu::PublicKey>, Vec<cashu::Proof>) =
@@ -514,7 +514,7 @@ impl WalletApi for super::Wallet {
     async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
         let summary = self
-            .debit
+            .pocket
             .mint_onchain(amount, &keysets_info, self.client.clone())
             .await?;
         Ok(summary)
@@ -523,7 +523,7 @@ impl WalletApi for super::Wallet {
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>> {
         let mut res = Vec::new();
         let now = time::OffsetDateTime::now_utc();
-        let pending_mints_result = self.debit.check_pending_mints(self.client.clone()).await?;
+        let pending_mints_result = self.pocket.check_pending_mints(self.client.clone()).await?;
 
         for (qid, mint_result) in pending_mints_result {
             let tx = Transaction {
@@ -538,7 +538,7 @@ impl WalletApi for super::Wallet {
                 status: TransactionStatus::Settled,
                 payment_type: PaymentType::OnChain,
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.debit_unit(),
+                unit: self.unit(),
                 ys: mint_result.ys,
                 amount: mint_result.amount,
                 quote_id: Some(qid),
@@ -557,21 +557,21 @@ impl WalletApi for super::Wallet {
     async fn check_pending_commitments(&self) -> Result<()> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
         let received = self
-            .debit
+            .pocket
             .check_pending_commitments(now, self.client.clone())
             .await?;
         for (tx, commitment) in received {
             if !self.has_tx(tx.id).await? {
                 self.store_tx(tx).await?;
             }
-            self.debit.delete_swap_commitment(commitment).await;
+            self.pocket.delete_swap_commitment(commitment).await;
         }
         Ok(())
     }
 
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult> {
         let ProtestResult { status, result } = self
-            .debit
+            .pocket
             .protest_mint(quote_id, self.client.clone())
             .await?;
 
@@ -584,7 +584,7 @@ impl WalletApi for super::Wallet {
                 direction: TransactionDirection::Incoming,
                 memo: Some("Mint protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.debit_unit(),
+                unit: self.unit(),
                 ys: ys.clone(),
                 amount,
                 status: TransactionStatus::Settled,
@@ -607,7 +607,7 @@ impl WalletApi for super::Wallet {
         commitment_sig: bitcoin::secp256k1::schnorr::Signature,
     ) -> Result<WalletProtestResult> {
         let ProtestResult { status, result } = self
-            .debit
+            .pocket
             .protest_swap(commitment_sig, self.client.clone())
             .await?;
 
@@ -620,7 +620,7 @@ impl WalletApi for super::Wallet {
                 direction: TransactionDirection::Incoming,
                 memo: Some("Swap protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.debit_unit(),
+                unit: self.unit(),
                 ys: ys.clone(),
                 payment_type: PaymentType::Swap,
                 status: TransactionStatus::Settled,
@@ -642,7 +642,7 @@ impl WalletApi for super::Wallet {
         let MeltProtestResult {
             base: ProtestResult { status, result },
             txid,
-        } = self.debit.protest_melt(quote_id).await?;
+        } = self.pocket.protest_melt(quote_id).await?;
 
         let already_recorded = self
             .tx_repo
@@ -662,7 +662,7 @@ impl WalletApi for super::Wallet {
                 direction: TransactionDirection::Outgoing,
                 memo: Some("Melt protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.debit_unit(),
+                unit: self.unit(),
                 ys: ys.clone(),
                 payment_type: PaymentType::OnChain,
                 status: TransactionStatus::Settled,
@@ -683,7 +683,7 @@ impl WalletApi for super::Wallet {
     async fn check_pending_melt_commitments(&self) -> Result<()> {
         const PROTEST_WINDOW_SECS: u64 = 3600;
         let now_ts = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
-        let commitments = self.debit.list_melt_commitments().await?;
+        let commitments = self.pocket.list_melt_commitments().await?;
         tracing::debug!(
             "check pending melt commitments for {} entries",
             commitments.len()
@@ -867,7 +867,7 @@ impl WalletApi for super::Wallet {
             .into_keys()
             .collect();
         let entries: Vec<_> = self
-            .debit
+            .pocket
             .retain_migratable_proofs(&substitute_kids)
             .await?
             .into_iter()
@@ -983,14 +983,14 @@ impl WalletApi for super::Wallet {
                     .collect(),
                 clowder_id,
             )?;
-            let debit = self.debit.with_beta_provider(Arc::new(beta_provider));
+            let pocket = self.pocket.with_beta_provider(Arc::new(beta_provider));
             let swap_config = SwapConfig {
                 expiry: self.swap_expiry,
                 alpha_pk: clowder_id,
                 transaction: None,
             };
             self.swap_exchanged(
-                debit.as_ref(),
+                pocket.as_ref(),
                 substitute.clone(),
                 &keysets_info,
                 exchanged_proofs,
@@ -1026,7 +1026,7 @@ impl WalletApi for super::Wallet {
             self.tx_repo.clone(),
             self.contact_repo.clone(),
             self.payment_request_repo.clone(),
-            self.debit.with_beta_provider(Arc::new(beta_provider)),
+            self.pocket.with_beta_provider(Arc::new(beta_provider)),
             self.journal.clone(),
             cfg.name,
             cfg.wallet_id,
@@ -1088,12 +1088,12 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        if unit != self.debit.unit() {
+        if unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
         let infos = self.get_wallet_mint_keyset_infos().await?;
 
-        let s_summary = self.debit.prepare_send(amount, &infos).await?;
+        let s_summary = self.pocket.prepare_send(amount, &infos).await?;
         let summary = PaymentSummary::from(s_summary);
         let pref = PayReference {
             request_id: summary.request_id,
@@ -1113,7 +1113,7 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        if unit != self.debit.unit() {
+        if unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
 
@@ -1135,7 +1135,7 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        if unit != self.debit.unit() {
+        if unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
         if node_id.network() != self.network() {
@@ -1163,7 +1163,7 @@ impl WalletApi for super::Wallet {
         tracing::warn!(
             "Pay by Token: Wallet mint is offline - find substitute and attempt offline exchange for tokens"
         );
-        if unit != self.debit.unit() {
+        if unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
         if let Some(substitute) = self.mint_substitute().await? {
@@ -1200,7 +1200,7 @@ impl WalletApi for super::Wallet {
             // Get local proofs
             tracing::debug!("Offline Pay by Token: Get Local Proofs");
             let (send_amount, local_proofs, _reservation) = self
-                .debit
+                .pocket
                 .return_proofs_to_send_for_offline_payment(request_id)
                 .await?;
             // TODO: just for demo - remove afterwards
@@ -1209,7 +1209,7 @@ impl WalletApi for super::Wallet {
                 Token::BitcrV5(
                     BitcrTokenV5::new(
                         self.clowder_node_id(),
-                        self.debit.unit(),
+                        self.pocket.unit(),
                         local_proofs.values().map(|p| p.to_owned().into()).collect()
                     )
                     .with_mint_url(to_mint_url(self.client.mint_url()).to_string())
@@ -1248,7 +1248,7 @@ impl WalletApi for super::Wallet {
             };
             // Swap to unlocked substitute proofs to target
             let unlocked_sending_proofs = self
-                .debit
+                .pocket
                 .swap_to_unlocked_substitute_proofs(
                     substitute_proofs,
                     &keysets_info,
@@ -1271,7 +1271,7 @@ impl WalletApi for super::Wallet {
             let amount = proofs.total_amount()?;
             let mut token = BitcrTokenV5::new(
                 substitute_clowder_node_id,
-                self.debit.unit(),
+                self.pocket.unit(),
                 proofs.into_iter().map(|p| p.into()).collect(),
             )
             .with_mint_url(to_mint_url(&substitute.clone()).to_string());
@@ -1356,8 +1356,8 @@ impl WalletApi for super::Wallet {
         self.nostr_transport.shutdown().await;
         // shut down nostr consumer
         self.nostr_shutdown.cancel();
-        // delete debit pocket
-        if let Err(e) = self.debit.delete().await {
+        // delete the pocket
+        if let Err(e) = self.pocket.delete().await {
             tracing::error!("Error deleting pocket for wallet {}: {e}", self.id())
         }
 
@@ -1440,7 +1440,7 @@ impl WalletApi for super::Wallet {
                     if let Ok(deserialized_payload) =
                         borsh::from_slice::<ContactPaymentRequestPayload>(&deserialized_event.data)
                     {
-                        if deserialized_payload.unit != self.debit.unit() {
+                        if deserialized_payload.unit != self.pocket.unit() {
                             return Err(Error::InvalidCurrencyUnit(
                                 deserialized_payload.unit.to_string(),
                             ));
@@ -1564,7 +1564,7 @@ impl WalletApi for super::Wallet {
         let Some(node_id) = req.node_id else {
             return Err(Error::PaymentRequestInWrongState(payment_req_id));
         };
-        if req.unit != self.debit.unit() {
+        if req.unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(req.unit.to_string()));
         }
         self.prepare_pay_node_id(node_id, req.amount, Some(req.id), req.description)
