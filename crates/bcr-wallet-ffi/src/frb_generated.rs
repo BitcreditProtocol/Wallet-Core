@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1254354207;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1565948030;
 
 // Section: executor
 
@@ -1888,6 +1888,42 @@ fn wire__crate__api__wallet_mint_impl(
         },
     )
 }
+fn wire__crate__api__wallet_mint_config_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "wallet_mint_config",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_req = <crate::api::WalletRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::WalletError>(
+                    (move || async move {
+                        let output_ok = crate::api::wallet_mint_config(api_req).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__wallet_mint_is_offline_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1952,6 +1988,78 @@ fn wire__crate__api__wallet_mint_is_rabid_impl(
                 transform_result_sse::<_, crate::api::WalletError>(
                     (move || async move {
                         let output_ok = crate::api::wallet_mint_is_rabid(api_req).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__wallet_mint_quote_status_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "wallet_mint_quote_status",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_req = <crate::api::WalletMintQuoteRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::WalletError>(
+                    (move || async move {
+                        let output_ok = crate::api::wallet_mint_quote_status(api_req).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__wallet_mint_quotes_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "wallet_mint_quotes",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_req = <crate::api::WalletRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::WalletError>(
+                    (move || async move {
+                        let output_ok = crate::api::wallet_mint_quotes(api_req).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -2538,6 +2646,42 @@ fn wire__crate__api__wallet_receive_impl(
                 transform_result_sse::<_, crate::api::WalletError>(
                     (move || async move {
                         let output_ok = crate::api::wallet_receive(api_req).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__wallet_reclaim_mint_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "wallet_reclaim_mint",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_req = <crate::api::WalletMintQuoteRequest>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::WalletError>(
+                    (move || async move {
+                        let output_ok = crate::api::wallet_reclaim_mint(api_req).await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3804,6 +3948,30 @@ impl SseDecode for Vec<crate::api::WalletEstimateMeltFeeRate> {
     }
 }
 
+impl SseDecode for Vec<crate::api::WalletMintDeposit> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::WalletMintDeposit>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::WalletMintQuote> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::WalletMintQuote>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for crate::api::MigrateRabidResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4885,11 +5053,112 @@ impl SseDecode for crate::api::WalletMaybeTransactionIdResponse {
     }
 }
 
+impl SseDecode for crate::api::WalletMintConfigResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_minAmount = <u64>::sse_decode(deserializer);
+        let mut var_quoteExpirySeconds = <u64>::sse_decode(deserializer);
+        let mut var_minConfirmations = <u32>::sse_decode(deserializer);
+        let mut var_reclaimFee = <u64>::sse_decode(deserializer);
+        return crate::api::WalletMintConfigResponse {
+            min_amount: var_minAmount,
+            quote_expiry_seconds: var_quoteExpirySeconds,
+            min_confirmations: var_minConfirmations,
+            reclaim_fee: var_reclaimFee,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletMintDeposit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_txid = <String>::sse_decode(deserializer);
+        let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_confirmations = <u32>::sse_decode(deserializer);
+        let mut var_counted = <bool>::sse_decode(deserializer);
+        return crate::api::WalletMintDeposit {
+            txid: var_txid,
+            amount: var_amount,
+            confirmations: var_confirmations,
+            counted: var_counted,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletMintQuote {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_quoteId = <String>::sse_decode(deserializer);
+        let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_expiry = <u64>::sse_decode(deserializer);
+        let mut var_minted = <bool>::sse_decode(deserializer);
+        return crate::api::WalletMintQuote {
+            quote_id: var_quoteId,
+            amount: var_amount,
+            address: var_address,
+            expiry: var_expiry,
+            minted: var_minted,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletMintQuoteRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_walletId = <String>::sse_decode(deserializer);
+        let mut var_quoteId = <String>::sse_decode(deserializer);
+        return crate::api::WalletMintQuoteRequest {
+            wallet_id: var_walletId,
+            quote_id: var_quoteId,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletMintQuoteState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::WalletMintQuoteState::Open,
+            1 => crate::api::WalletMintQuoteState::Minted,
+            2 => crate::api::WalletMintQuoteState::Expired,
+            _ => unreachable!("Invalid variant for WalletMintQuoteState: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletMintQuoteStatusResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_state = <crate::api::WalletMintQuoteState>::sse_decode(deserializer);
+        let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_expiry = <u64>::sse_decode(deserializer);
+        let mut var_deposits = <Vec<crate::api::WalletMintDeposit>>::sse_decode(deserializer);
+        let mut var_uncredited = <u64>::sse_decode(deserializer);
+        return crate::api::WalletMintQuoteStatusResponse {
+            state: var_state,
+            amount: var_amount,
+            expiry: var_expiry,
+            deposits: var_deposits,
+            uncredited: var_uncredited,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletMintQuotesResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_quotes = <Vec<crate::api::WalletMintQuote>>::sse_decode(deserializer);
+        return crate::api::WalletMintQuotesResponse { quotes: var_quotes };
+    }
+}
+
 impl SseDecode for crate::api::WalletMintRequest {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_walletId = <String>::sse_decode(deserializer);
-        let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_amount = <Option<u64>>::sse_decode(deserializer);
         return crate::api::WalletMintRequest {
             wallet_id: var_walletId,
             amount: var_amount,
@@ -5204,6 +5473,14 @@ impl SseDecode for crate::api::WalletReceiveRequest {
             wallet_id: var_walletId,
             token: var_token,
         };
+    }
+}
+
+impl SseDecode for crate::api::WalletReclaimMintResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_txId = <String>::sse_decode(deserializer);
+        return crate::api::WalletReclaimMintResponse { tx_id: var_txId };
     }
 }
 
@@ -5545,80 +5822,84 @@ fn pde_ffi_dispatcher_primary_impl(
         50 => wire__crate__api__wallet_melt_impl(port, ptr, rust_vec_len, data_len),
         51 => wire__crate__api__wallet_migrate_rabid_impl(port, ptr, rust_vec_len, data_len),
         52 => wire__crate__api__wallet_mint_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__wallet_mint_is_offline_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__wallet_mint_is_rabid_impl(port, ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__wallet_pay_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__wallet_pay_by_token_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__wallet_pay_payment_request_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__wallet_pay_shared_payment_request_impl(
+        53 => wire__crate__api__wallet_mint_config_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__wallet_mint_is_offline_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__wallet_mint_is_rabid_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__wallet_mint_quote_status_impl(port, ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__wallet_mint_quotes_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__wallet_pay_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__wallet_pay_by_token_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__wallet_pay_payment_request_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__wallet_pay_shared_payment_request_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        59 => wire__crate__api__wallet_pay_to_contact_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__wallet_pay_to_node_id_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__wallet_prepare_melt_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__wallet_prepare_pay_by_token_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__wallet_prepare_pay_payment_request_impl(
+        62 => wire__crate__api__wallet_pay_to_contact_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__wallet_pay_to_node_id_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__wallet_prepare_melt_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__wallet_prepare_pay_by_token_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__wallet_prepare_pay_payment_request_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        64 => wire__crate__api__wallet_prepare_pay_shared_payment_request_impl(
+        67 => wire__crate__api__wallet_prepare_pay_shared_payment_request_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        65 => {
+        68 => {
             wire__crate__api__wallet_prepare_pay_to_contact_impl(port, ptr, rust_vec_len, data_len)
         }
-        66 => {
+        69 => {
             wire__crate__api__wallet_prepare_pay_to_node_id_impl(port, ptr, rust_vec_len, data_len)
         }
-        67 => wire__crate__api__wallet_protest_melt_impl(port, ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__wallet_protest_mint_impl(port, ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__wallet_protest_swap_impl(port, ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__wallet_receive_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__wallet_reclaim_transaction_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__wallet_recover_pending_stale_proofs_impl(
+        70 => wire__crate__api__wallet_protest_melt_impl(port, ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__wallet_protest_mint_impl(port, ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__wallet_protest_swap_impl(port, ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__wallet_receive_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__wallet_reclaim_mint_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__wallet_reclaim_transaction_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__wallet_recover_pending_stale_proofs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        73 => wire__crate__api__wallet_refresh_transaction_impl(port, ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__wallet_refresh_transactions_impl(port, ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__wallet_register_push_token_impl(port, ptr, rust_vec_len, data_len),
-        76 => {
+        77 => wire__crate__api__wallet_refresh_transaction_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__wallet_refresh_transactions_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__wallet_register_push_token_impl(port, ptr, rust_vec_len, data_len),
+        80 => {
             wire__crate__api__wallet_reject_payment_request_impl(port, ptr, rust_vec_len, data_len)
         }
-        77 => wire__crate__api__wallet_rename_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__wallet_request_payment_from_contact_impl(
+        81 => wire__crate__api__wallet_rename_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__wallet_request_payment_from_contact_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__wallet_request_payment_from_node_id_impl(
+        83 => wire__crate__api__wallet_request_payment_from_node_id_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        80 => wire__crate__api__wallet_restore_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__wallet_set_dev_mode_impl(port, ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__wallet_subscribe_to_events_impl(port, ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__wallet_subscribe_to_payment_requests_impl(
+        84 => wire__crate__api__wallet_restore_impl(port, ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__wallet_set_dev_mode_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__wallet_subscribe_to_events_impl(port, ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__wallet_subscribe_to_payment_requests_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        84 => wire__crate__api__wallet_sync_once_impl(port, ptr, rust_vec_len, data_len),
-        85 => {
+        88 => wire__crate__api__wallet_sync_once_impl(port, ptr, rust_vec_len, data_len),
+        89 => {
             wire__crate__api__wallet_unregister_push_token_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),
@@ -7432,6 +7713,154 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMaybeTransactionIdRespo
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintConfigResponse {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.min_amount.into_into_dart().into_dart(),
+            self.quote_expiry_seconds.into_into_dart().into_dart(),
+            self.min_confirmations.into_into_dart().into_dart(),
+            self.reclaim_fee.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletMintConfigResponse
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintConfigResponse>
+    for crate::api::WalletMintConfigResponse
+{
+    fn into_into_dart(self) -> crate::api::WalletMintConfigResponse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintDeposit {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.txid.into_into_dart().into_dart(),
+            self.amount.into_into_dart().into_dart(),
+            self.confirmations.into_into_dart().into_dart(),
+            self.counted.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::WalletMintDeposit {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintDeposit>
+    for crate::api::WalletMintDeposit
+{
+    fn into_into_dart(self) -> crate::api::WalletMintDeposit {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintQuote {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.quote_id.into_into_dart().into_dart(),
+            self.amount.into_into_dart().into_dart(),
+            self.address.into_into_dart().into_dart(),
+            self.expiry.into_into_dart().into_dart(),
+            self.minted.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::WalletMintQuote {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintQuote>
+    for crate::api::WalletMintQuote
+{
+    fn into_into_dart(self) -> crate::api::WalletMintQuote {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintQuoteRequest {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.wallet_id.into_into_dart().into_dart(),
+            self.quote_id.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletMintQuoteRequest
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintQuoteRequest>
+    for crate::api::WalletMintQuoteRequest
+{
+    fn into_into_dart(self) -> crate::api::WalletMintQuoteRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintQuoteState {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Open => 0.into_dart(),
+            Self::Minted => 1.into_dart(),
+            Self::Expired => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletMintQuoteState
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintQuoteState>
+    for crate::api::WalletMintQuoteState
+{
+    fn into_into_dart(self) -> crate::api::WalletMintQuoteState {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintQuoteStatusResponse {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.state.into_into_dart().into_dart(),
+            self.amount.into_into_dart().into_dart(),
+            self.expiry.into_into_dart().into_dart(),
+            self.deposits.into_into_dart().into_dart(),
+            self.uncredited.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletMintQuoteStatusResponse
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintQuoteStatusResponse>
+    for crate::api::WalletMintQuoteStatusResponse
+{
+    fn into_into_dart(self) -> crate::api::WalletMintQuoteStatusResponse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletMintQuotesResponse {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.quotes.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletMintQuotesResponse
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletMintQuotesResponse>
+    for crate::api::WalletMintQuotesResponse
+{
+    fn into_into_dart(self) -> crate::api::WalletMintQuotesResponse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::WalletMintRequest {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -7960,6 +8389,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletReceiveRequest>
     for crate::api::WalletReceiveRequest
 {
     fn into_into_dart(self) -> crate::api::WalletReceiveRequest {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletReclaimMintResponse {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.tx_id.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::WalletReclaimMintResponse
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletReclaimMintResponse>
+    for crate::api::WalletReclaimMintResponse
+{
+    fn into_into_dart(self) -> crate::api::WalletReclaimMintResponse {
         self
     }
 }
@@ -8836,6 +9282,26 @@ impl SseEncode for Vec<crate::api::WalletEstimateMeltFeeRate> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::WalletEstimateMeltFeeRate>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::WalletMintDeposit> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::WalletMintDeposit>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::WalletMintQuote> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::WalletMintQuote>::sse_encode(item, serializer);
         }
     }
 }
@@ -9721,11 +10187,85 @@ impl SseEncode for crate::api::WalletMaybeTransactionIdResponse {
     }
 }
 
+impl SseEncode for crate::api::WalletMintConfigResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.min_amount, serializer);
+        <u64>::sse_encode(self.quote_expiry_seconds, serializer);
+        <u32>::sse_encode(self.min_confirmations, serializer);
+        <u64>::sse_encode(self.reclaim_fee, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletMintDeposit {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.txid, serializer);
+        <u64>::sse_encode(self.amount, serializer);
+        <u32>::sse_encode(self.confirmations, serializer);
+        <bool>::sse_encode(self.counted, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletMintQuote {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.quote_id, serializer);
+        <u64>::sse_encode(self.amount, serializer);
+        <String>::sse_encode(self.address, serializer);
+        <u64>::sse_encode(self.expiry, serializer);
+        <bool>::sse_encode(self.minted, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletMintQuoteRequest {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.wallet_id, serializer);
+        <String>::sse_encode(self.quote_id, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletMintQuoteState {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::WalletMintQuoteState::Open => 0,
+                crate::api::WalletMintQuoteState::Minted => 1,
+                crate::api::WalletMintQuoteState::Expired => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::WalletMintQuoteStatusResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::WalletMintQuoteState>::sse_encode(self.state, serializer);
+        <u64>::sse_encode(self.amount, serializer);
+        <u64>::sse_encode(self.expiry, serializer);
+        <Vec<crate::api::WalletMintDeposit>>::sse_encode(self.deposits, serializer);
+        <u64>::sse_encode(self.uncredited, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletMintQuotesResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::WalletMintQuote>>::sse_encode(self.quotes, serializer);
+    }
+}
+
 impl SseEncode for crate::api::WalletMintRequest {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.wallet_id, serializer);
-        <u64>::sse_encode(self.amount, serializer);
+        <Option<u64>>::sse_encode(self.amount, serializer);
     }
 }
 
@@ -9933,6 +10473,13 @@ impl SseEncode for crate::api::WalletReceiveRequest {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.wallet_id, serializer);
         <String>::sse_encode(self.token, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletReclaimMintResponse {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.tx_id, serializer);
     }
 }
 

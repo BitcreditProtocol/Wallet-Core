@@ -892,18 +892,60 @@ impl AppState {
         Ok(tx_id)
     }
 
-    pub async fn wallet_mint(&self, wallet_id: String, amount: u64) -> Result<MintSummary> {
-        tracing::debug!("wallet_mint({wallet_id}, {amount})");
+    pub async fn wallet_mint(&self, wallet_id: String, amount: Option<u64>) -> Result<MintSummary> {
+        tracing::debug!("wallet_mint({wallet_id}, {amount:?})");
 
-        if amount < Self::MINT_THRESHOLD_SAT {
+        if let Some(amount) = amount.filter(|amount| *amount < Self::MINT_THRESHOLD_SAT) {
             return Err(Error::InsufficientOnChainMintAmount(amount));
         }
 
-        let parsed_amount = bitcoin::Amount::from_sat(amount);
+        let parsed_amount = amount.map(bitcoin::Amount::from_sat);
         let wallet = self.held_wallet(&wallet_id).await?;
         let summary = wallet.read().await.mint(parsed_amount).await?;
 
         Ok(summary)
+    }
+
+    pub async fn wallet_reclaim_mint(&self, wallet_id: String, quote_id: String) -> Result<Uuid> {
+        tracing::debug!("wallet_reclaim_mint({wallet_id}, {quote_id})");
+        let qid = Uuid::from_str(&quote_id)?;
+        let wallet = self.held_wallet(&wallet_id).await?;
+        let tx_id = wallet.read().await.reclaim_mint(qid).await?;
+        Ok(tx_id)
+    }
+
+    pub async fn wallet_mint_quotes(
+        &self,
+        wallet_id: String,
+    ) -> Result<Vec<bcr_wallet_core::types::MintQuote>> {
+        tracing::debug!("wallet_mint_quotes({wallet_id})");
+        let wallet = self.get_wallet(&wallet_id).await?;
+        let quotes = wallet.read().await.mint_quotes().await?;
+        Ok(quotes)
+    }
+
+    pub async fn wallet_mint_quote_status(
+        &self,
+        wallet_id: String,
+        quote_id: String,
+    ) -> Result<bcr_common::wire::mint::OnchainMintQuoteStatusResponse> {
+        tracing::debug!("wallet_mint_quote_status({wallet_id}, {quote_id})");
+        let qid = Uuid::from_str(&quote_id)?;
+        let wallet = self.get_wallet(&wallet_id).await?;
+        let status = wallet.read().await.mint_quote_status(qid).await?;
+        Ok(status)
+    }
+
+    pub async fn wallet_mint_config(
+        &self,
+        wallet_id: String,
+    ) -> Result<bcr_common::wire::mint::OnchainMintConfigResponse> {
+        tracing::debug!("wallet_mint_config({wallet_id})");
+        let wallet = self.get_wallet(&wallet_id).await?;
+        let mut config = wallet.read().await.mint_config().await?;
+        let threshold = bitcoin::Amount::from_sat(Self::MINT_THRESHOLD_SAT);
+        config.min_mint_threshold = config.min_mint_threshold.max(threshold);
+        Ok(config)
     }
 
     pub async fn wallet_check_pending_mints(&self, wallet_id: String) -> Result<Vec<Uuid>> {

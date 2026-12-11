@@ -1,6 +1,19 @@
 # 0.9.19
 
-* TBD
+* `wallet_mint` names the amount to pay in the mint quote and commits one blinded message per keyset denomination
+    * A larger payment confirmed in the same block is minted in full, the transaction from `wallet_check_pending_mints` carries the minted amount
+    * Mints that ignore the named amount get the exact split as before
+    * Fails when the quote id of such a mint does not commit to the wallet's quote key, which is what binds a later `wallet_reclaim_mint` to this wallet
+* `WalletMintRequest.amount` is optional, without it the quote is minted for the first confirmed balance at or above the mint's minimum
+    * `WalletMintSummaryResponse.amount` is then that minimum, what arrives later is settled with `wallet_reclaim_mint`
+* A quote that is paid less than its amount is minted for what arrived once it expires
+* Add endpoint `wallet_reclaim_mint` with `WalletMintQuoteRequest` as input, which mints what a settled quote's address received and was not credited for, less the mint's fee
+    * Returns a `WalletReclaimMintResponse` with the created transaction, fails when nothing is left to reclaim
+    * The mint quote record is kept after minting so its address can be reclaimed later
+* Add endpoints `wallet_mint_quotes`, `wallet_mint_quote_status` and `wallet_mint_config`
+    * `wallet_mint_quotes` lists the stored mint quotes, `minted` is set once the wallet holds their e-cash
+    * `wallet_mint_quote_status` takes a `WalletMintQuoteRequest` and returns the quote's state at the mint, its deposits with txid, amount and confirmations, and what `wallet_reclaim_mint` would settle before the fee
+    * `wallet_mint_config` returns the minimum amount, the quote expiry, the required confirmations and the reclaim fee
 
 # 0.9.18
 

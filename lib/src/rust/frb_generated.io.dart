@@ -196,6 +196,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_box_autoadd_wallet_list_transactions_request(dynamic raw);
 
   @protected
+  WalletMintQuoteRequest dco_decode_box_autoadd_wallet_mint_quote_request(
+    dynamic raw,
+  );
+
+  @protected
   WalletMintRequest dco_decode_box_autoadd_wallet_mint_request(dynamic raw);
 
   @protected
@@ -440,6 +445,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WalletEstimateMeltFeeRate> dco_decode_list_wallet_estimate_melt_fee_rate(
     dynamic raw,
   );
+
+  @protected
+  List<WalletMintDeposit> dco_decode_list_wallet_mint_deposit(dynamic raw);
+
+  @protected
+  List<WalletMintQuote> dco_decode_list_wallet_mint_quote(dynamic raw);
 
   @protected
   MigrateRabidResponse dco_decode_migrate_rabid_response(dynamic raw);
@@ -717,6 +728,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_wallet_maybe_transaction_id_response(dynamic raw);
 
   @protected
+  WalletMintConfigResponse dco_decode_wallet_mint_config_response(dynamic raw);
+
+  @protected
+  WalletMintDeposit dco_decode_wallet_mint_deposit(dynamic raw);
+
+  @protected
+  WalletMintQuote dco_decode_wallet_mint_quote(dynamic raw);
+
+  @protected
+  WalletMintQuoteRequest dco_decode_wallet_mint_quote_request(dynamic raw);
+
+  @protected
+  WalletMintQuoteState dco_decode_wallet_mint_quote_state(dynamic raw);
+
+  @protected
+  WalletMintQuoteStatusResponse dco_decode_wallet_mint_quote_status_response(
+    dynamic raw,
+  );
+
+  @protected
+  WalletMintQuotesResponse dco_decode_wallet_mint_quotes_response(dynamic raw);
+
+  @protected
   WalletMintRequest dco_decode_wallet_mint_request(dynamic raw);
 
   @protected
@@ -817,6 +851,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletReceiveRequest dco_decode_wallet_receive_request(dynamic raw);
+
+  @protected
+  WalletReclaimMintResponse dco_decode_wallet_reclaim_mint_response(
+    dynamic raw,
+  );
 
   @protected
   WalletReclaimTransactionRequest dco_decode_wallet_reclaim_transaction_request(
@@ -1100,6 +1139,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   WalletListTransactionsRequest
   sse_decode_box_autoadd_wallet_list_transactions_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMintQuoteRequest sse_decode_box_autoadd_wallet_mint_quote_request(
     SseDeserializer deserializer,
   );
 
@@ -1422,6 +1466,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WalletEstimateMeltFeeRate> sse_decode_list_wallet_estimate_melt_fee_rate(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WalletMintDeposit> sse_decode_list_wallet_mint_deposit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WalletMintQuote> sse_decode_list_wallet_mint_quote(
     SseDeserializer deserializer,
   );
 
@@ -1767,6 +1821,39 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   sse_decode_wallet_maybe_transaction_id_response(SseDeserializer deserializer);
 
   @protected
+  WalletMintConfigResponse sse_decode_wallet_mint_config_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMintDeposit sse_decode_wallet_mint_deposit(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMintQuote sse_decode_wallet_mint_quote(SseDeserializer deserializer);
+
+  @protected
+  WalletMintQuoteRequest sse_decode_wallet_mint_quote_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMintQuoteState sse_decode_wallet_mint_quote_state(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMintQuoteStatusResponse sse_decode_wallet_mint_quote_status_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletMintQuotesResponse sse_decode_wallet_mint_quotes_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   WalletMintRequest sse_decode_wallet_mint_request(
     SseDeserializer deserializer,
   );
@@ -1897,6 +1984,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletReceiveRequest sse_decode_wallet_receive_request(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletReclaimMintResponse sse_decode_wallet_reclaim_mint_response(
     SseDeserializer deserializer,
   );
 
@@ -2262,6 +2354,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_wallet_list_transactions_request(
     WalletListTransactionsRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_wallet_mint_quote_request(
+    WalletMintQuoteRequest self,
     SseSerializer serializer,
   );
 
@@ -2637,6 +2735,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_wallet_estimate_melt_fee_rate(
     List<WalletEstimateMeltFeeRate> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_wallet_mint_deposit(
+    List<WalletMintDeposit> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_wallet_mint_quote(
+    List<WalletMintQuote> self,
     SseSerializer serializer,
   );
 
@@ -3073,6 +3183,48 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_wallet_mint_config_response(
+    WalletMintConfigResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_mint_deposit(
+    WalletMintDeposit self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_mint_quote(
+    WalletMintQuote self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_mint_quote_request(
+    WalletMintQuoteRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_mint_quote_state(
+    WalletMintQuoteState self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_mint_quote_status_response(
+    WalletMintQuoteStatusResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_mint_quotes_response(
+    WalletMintQuotesResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_wallet_mint_request(
     WalletMintRequest self,
     SseSerializer serializer,
@@ -3225,6 +3377,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_wallet_receive_request(
     WalletReceiveRequest self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_reclaim_mint_response(
+    WalletReclaimMintResponse self,
     SseSerializer serializer,
   );
 

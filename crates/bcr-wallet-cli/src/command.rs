@@ -523,11 +523,12 @@ pub async fn cmd_mint(
     app_state: &AppState,
     name: &str,
     id: &str,
-    amount: u64,
+    amount: Option<u64>,
 ) -> Result<(String, MintSummary)> {
     let mut res = String::new();
 
     let mint_summary = app_state.wallet_mint(id.to_owned(), amount).await?;
+    let amount = mint_summary.amount.to_sat();
 
     push_break(&mut res);
     push_break(&mut res);
@@ -541,6 +542,24 @@ pub async fn cmd_mint(
     ));
 
     Ok((res, mint_summary))
+}
+
+pub async fn cmd_reclaim_mint(
+    app_state: &AppState,
+    name: &str,
+    id: &str,
+    quote_id: &str,
+) -> Result<String> {
+    let tx_id = app_state
+        .wallet_reclaim_mint(id.to_owned(), quote_id.to_owned())
+        .await?;
+    let tx = app_state
+        .wallet_load_tx(id.to_owned(), &tx_id.to_string())
+        .await?;
+    Ok(format!(
+        "Reclaim Mint for {name}, Quote ID: {quote_id} - Wallet ID: {id}.\nReclaimed {}",
+        tx.amount
+    ))
 }
 
 pub async fn cmd_protest_mint(
