@@ -1,6 +1,6 @@
 # 0.9.19
 
-* TBD
+* Wallet betas are stored and found by clowder node id instead of mint url, so the rabid, offline and substitute quorums count each beta once (breaking DB change)
 
 # 0.9.18
 
