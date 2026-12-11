@@ -1,6 +1,6 @@
 # 0.9.19
 
-* TBD
+* Preparing a send, melt or payment no longer replaces an earlier prepared one: each is kept by its request id (up to 16 per kind, the oldest is dropped) until it is paid, so `wallet_pay` works for any prepared payment in any order
 
 # 0.9.18
 
