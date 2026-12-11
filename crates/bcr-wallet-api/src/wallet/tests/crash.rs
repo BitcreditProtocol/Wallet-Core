@@ -96,7 +96,7 @@ async fn crash_wallet(
         "w-1".to_owned(),
         test_pub_key(),
         test_pub_key(),
-        BTreeMap::new(),
+        Vec::new(),
         Arc::new(|url| Arc::new(HttpClientExt::new(url, Default::default()))),
         time::Duration::seconds(60),
         Arc::new(transport),
