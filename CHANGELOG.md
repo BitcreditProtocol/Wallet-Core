@@ -3,6 +3,7 @@
 * `wallet_mint` names the amount to pay in the mint quote and commits one blinded message per keyset denomination
     * A larger payment confirmed in the same block is minted in full, the transaction from `wallet_check_pending_mints` carries the minted amount
     * Mints that ignore the named amount get the exact split as before
+    * Fails when the quote id of such a mint does not commit to the wallet's quote key, which is what binds a later `wallet_reclaim_mint` to this wallet
 * `WalletMintRequest.amount` is optional, without it the quote is minted for the first confirmed balance at or above the mint's minimum
     * `WalletMintSummaryResponse.amount` is then that minimum, what arrives later is settled with `wallet_reclaim_mint`
 * A quote that is paid less than its amount is minted for what arrived once it expires

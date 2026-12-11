@@ -13,7 +13,7 @@ use bcr_common::{
     },
     core::{
         htlc,
-        mint::issued,
+        mint::{issued, quote_id},
         swap::wallet::{PaymentPlan, prepare_payment},
     },
     ecash::{self, KeySet, KeySetInfo},
@@ -1468,6 +1468,10 @@ impl UnitPocketApi for Pocket {
             (response, body) = self
                 .mint_quote(split, wallet_key, None, client.as_ref())
                 .await?;
+        } else if body.quote != quote_id(&wallet_key) {
+            return Err(Error::MintingError(
+                "quote id does not commit to the wallet key".to_string(),
+            ));
         }
         if body.payment_amount != amount {
             return Err(Error::MintingError(
@@ -3569,7 +3573,7 @@ mod tests {
         );
     }
 
-    async fn mint_onchain_at(names_amount: bool) {
+    async fn mint_onchain_at(names_amount: bool, commits: bool) -> Result<MintSummary> {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
         let (info_2, _) = core_tests::generate_random_ecash_keyset();
         let kid = std::cmp::min(info.id, info_2.id);
@@ -3591,7 +3595,7 @@ mod tests {
             .withf(move |_, stored, _, _, premint, _, _, _| {
                 *stored == amount && premint.len() == denominations
             })
-            .times(1)
+            .times(usize::from(!names_amount || commits))
             .returning(|_, _, _, _, _, _, _, _| Ok(Uuid::new_v4()));
 
         let clowder_keypair = {
@@ -3610,7 +3614,11 @@ mod tests {
             .returning(move |req| {
                 let blinded = req.blinded_messages.iter().map(|b| u64::from(b.amount));
                 let body = wire_mint::OnchainMintQuoteResponseBodyV1 {
-                    quote: Uuid::new_v4(),
+                    quote: if commits {
+                        quote_id(&req.wallet_key)
+                    } else {
+                        Uuid::new_v4()
+                    },
                     address: "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0".to_string(),
                     payment_amount: req
                         .amount
@@ -3649,19 +3657,28 @@ mod tests {
 
         let summary = pocket
             .mint_onchain(amount, &k_infos, Arc::new(connector))
-            .await
-            .expect("mint onchain works");
+            .await?;
         assert_eq!(summary.amount, amount);
+        Ok(summary)
     }
 
     #[tokio::test]
     async fn mint_onchain() {
-        mint_onchain_at(true).await;
+        mint_onchain_at(true, true)
+            .await
+            .expect("mint onchain works");
     }
 
     #[tokio::test]
     async fn mint_onchain_at_a_mint_that_ignores_the_named_amount() {
-        mint_onchain_at(false).await;
+        mint_onchain_at(false, false)
+            .await
+            .expect("mint onchain works");
+    }
+
+    #[tokio::test]
+    async fn mint_onchain_refuses_a_quote_id_that_does_not_commit_to_the_wallet_key() {
+        mint_onchain_at(true, false).await.unwrap_err();
     }
 
     #[tokio::test]
