@@ -1217,6 +1217,49 @@ async fn test_reclaim_tx_creates_second_linked_tx() {
 }
 
 #[tokio::test]
+async fn retried_send_of_the_same_proofs_keeps_its_transaction_id() {
+    let mut ctx = wallet_ctx();
+    let pid = Uuid::new_v4();
+    let (_info, _keyset, proofs) = test_keyset_and_proofs(&[Amount::from(8), Amount::from(4)]);
+    let sent: HashMap<cashu::PublicKey, cashu::Proof> = proofs
+        .into_iter()
+        .map(|proof| (proof.y().unwrap(), proof))
+        .collect();
+    let ys: Vec<cashu::PublicKey> = sent.keys().copied().collect();
+    let id = Transaction::derive_id(TransactionDirection::Outgoing, &ys);
+
+    ctx.client
+        .expect_get_mint_keysets()
+        .returning(|| Ok(vec![]));
+    ctx.client
+        .expect_mint_url()
+        .return_const(url::Url::from_str("https://mint.example").unwrap());
+    ctx.pocket.expect_unit().returning(|| CurrencyUnit::Sat);
+    ctx.pocket
+        .expect_send_proofs()
+        .times(2)
+        .returning(move |_, _, _, _| Ok((sent.clone(), Default::default())));
+    ctx.tx_repo
+        .expect_store_tx()
+        .withf(move |tx| tx.id == id)
+        .times(2)
+        .returning(|tx| Ok(tx.id));
+
+    let wlt = wallet(ctx).await;
+    for _ in 0..2 {
+        *wlt.read().await.current_payment.lock().await = Some(PayReference {
+            request_id: pid,
+            unit: CurrencyUnit::Sat,
+            fees: TransactionFees::default(),
+            ptype: WalletPaymentType::Token,
+            memo: None,
+        });
+        let (tx_id, _token) = wlt.read().await.pay(pid, 123).await.unwrap();
+        assert_eq!(tx_id, id);
+    }
+}
+
+#[tokio::test]
 async fn test_list_txs_all_sorts() {
     for sort in [
         TransactionSort::TimeAsc,
