@@ -87,7 +87,7 @@ pub trait UnitPocketApi: super::PocketApi {
     )>;
     async fn mint_onchain(
         &self,
-        amount: bitcoin::Amount,
+        amount: Option<bitcoin::Amount>,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<MintSummary>;
@@ -1434,7 +1434,7 @@ impl UnitPocketApi for Pocket {
 
     async fn mint_onchain(
         &self,
-        amount: bitcoin::Amount,
+        amount: Option<bitcoin::Amount>,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<MintSummary> {
@@ -1452,11 +1452,13 @@ impl UnitPocketApi for Pocket {
             .mint_quote(
                 premint.blinded_messages(),
                 wallet_key,
-                Some(amount),
+                amount,
                 client.as_ref(),
             )
             .await?;
-        if body.payment_amount != amount {
+        if let Some(amount) = amount
+            && body.payment_amount != amount
+        {
             let split = issued(
                 &premint.secrets,
                 |blind| blind.amount.into(),
@@ -1469,7 +1471,11 @@ impl UnitPocketApi for Pocket {
                 .mint_quote(split, wallet_key, None, client.as_ref())
                 .await?;
         }
-        if body.payment_amount != amount {
+        let quoted = match amount {
+            Some(amount) => body.payment_amount == amount,
+            None => body.payment_amount.to_sat() < u64::from(premint.total_amount()?),
+        };
+        if !quoted {
             return Err(Error::MintingError(
                 "payment amount mismatch in mint quote response".to_string(),
             ));
@@ -3569,13 +3575,17 @@ mod tests {
         );
     }
 
-    async fn mint_onchain_at(names_amount: bool) {
+    async fn mint_onchain_at(
+        amount: Option<bitcoin::Amount>,
+        old_mint: bool,
+    ) -> Result<MintSummary> {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
         let (info_2, _) = core_tests::generate_random_ecash_keyset();
         let kid = std::cmp::min(info.id, info_2.id);
         let mut k_infos = test_kinfos(info);
         k_infos.extend(test_kinfos(info_2));
-        let amount = bitcoin::Amount::from_sat(24);
+        let minimum = bitcoin::Amount::from_sat(3);
+        let quoted = amount.unwrap_or(minimum);
 
         let mut mdb = MockMintMeltRepository::new();
         let mut pdb = MockPocketRepository::new();
@@ -3589,9 +3599,9 @@ mod tests {
         let denominations = keyset.keys.keys().len();
         mdb.expect_store_mint()
             .withf(move |_, stored, _, _, premint, _, _, _| {
-                *stored == amount && premint.len() == denominations
+                *stored == quoted && premint.len() == denominations
             })
-            .times(1)
+            .times(if old_mint && amount.is_none() { 0 } else { 1 })
             .returning(|_, _, _, _, _, _, _, _| Ok(Uuid::new_v4()));
 
         let clowder_keypair = {
@@ -3606,16 +3616,17 @@ mod tests {
 
         connector
             .expect_post_mint_quote_onchain()
-            .times(if names_amount { 1 } else { 2 })
+            .times(if old_mint && amount.is_some() { 2 } else { 1 })
             .returning(move |req| {
                 let blinded = req.blinded_messages.iter().map(|b| u64::from(b.amount));
                 let body = wire_mint::OnchainMintQuoteResponseBodyV1 {
                     quote: Uuid::new_v4(),
                     address: "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0".to_string(),
-                    payment_amount: req
-                        .amount
-                        .filter(|_| names_amount)
-                        .unwrap_or(bitcoin::Amount::from_sat(blinded.sum())),
+                    payment_amount: if old_mint {
+                        bitcoin::Amount::from_sat(blinded.sum())
+                    } else {
+                        req.amount.unwrap_or(minimum)
+                    },
                     expiry: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
                     blinded_messages: req.blinded_messages,
                     wallet_key: req.wallet_key,
@@ -3647,21 +3658,25 @@ mod tests {
             clowder_id,
         );
 
-        let summary = pocket
+        pocket
             .mint_onchain(amount, &k_infos, Arc::new(connector))
             .await
-            .expect("mint onchain works");
-        assert_eq!(summary.amount, amount);
     }
 
     #[tokio::test]
     async fn mint_onchain() {
-        mint_onchain_at(true).await;
+        let amount = bitcoin::Amount::from_sat(24);
+        for old_mint in [false, true] {
+            let summary = mint_onchain_at(Some(amount), old_mint).await.unwrap();
+            assert_eq!(summary.amount, amount);
+        }
     }
 
     #[tokio::test]
-    async fn mint_onchain_at_a_mint_that_ignores_the_named_amount() {
-        mint_onchain_at(false).await;
+    async fn mint_onchain_without_an_amount_is_quoted_the_mint_minimum() {
+        let summary = mint_onchain_at(None, false).await.unwrap();
+        assert_eq!(summary.amount, bitcoin::Amount::from_sat(3));
+        mint_onchain_at(None, true).await.unwrap_err();
     }
 
     #[tokio::test]

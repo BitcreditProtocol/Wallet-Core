@@ -523,11 +523,12 @@ pub async fn cmd_mint(
     app_state: &AppState,
     name: &str,
     id: &str,
-    amount: u64,
+    amount: Option<u64>,
 ) -> Result<(String, MintSummary)> {
     let mut res = String::new();
 
     let mint_summary = app_state.wallet_mint(id.to_owned(), amount).await?;
+    let amount = mint_summary.amount.to_sat();
 
     push_break(&mut res);
     push_break(&mut res);

@@ -82,7 +82,7 @@ pub trait WalletApi: SendSync {
     async fn is_wallet_mint_offline(&self) -> Result<bool>;
     async fn mint_substitute(&self) -> Result<Option<url::Url>>;
     async fn pay(&self, p_id: Uuid, tstamp: u64) -> Result<(Uuid, Option<Token>)>;
-    async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary>;
+    async fn mint(&self, amount: Option<bitcoin::Amount>) -> Result<MintSummary>;
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>>;
     async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid>;
     async fn mint_quotes(&self) -> Result<Vec<MintQuote>>;
@@ -519,7 +519,7 @@ impl WalletApi for super::Wallet {
         }
     }
 
-    async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary> {
+    async fn mint(&self, amount: Option<bitcoin::Amount>) -> Result<MintSummary> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
         let summary = self
             .pocket

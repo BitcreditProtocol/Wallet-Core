@@ -215,7 +215,7 @@ pub mod tests {
             ) -> Result<(bitcoin::Txid, Uuid, HashMap<cashu::PublicKey, cashu::Proof>, crate::pocket::Reservation)>;
             async fn mint_onchain(
                 &self,
-                amount: bitcoin::Amount,
+                amount: Option<bitcoin::Amount>,
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
                 client: Arc<dyn ClowderMintConnector>,
             ) -> Result<MintSummary>;

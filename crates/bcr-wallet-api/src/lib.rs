@@ -892,14 +892,14 @@ impl AppState {
         Ok(tx_id)
     }
 
-    pub async fn wallet_mint(&self, wallet_id: String, amount: u64) -> Result<MintSummary> {
-        tracing::debug!("wallet_mint({wallet_id}, {amount})");
+    pub async fn wallet_mint(&self, wallet_id: String, amount: Option<u64>) -> Result<MintSummary> {
+        tracing::debug!("wallet_mint({wallet_id}, {amount:?})");
 
-        if amount < Self::MINT_THRESHOLD_SAT {
+        if let Some(amount) = amount.filter(|amount| *amount < Self::MINT_THRESHOLD_SAT) {
             return Err(Error::InsufficientOnChainMintAmount(amount));
         }
 
-        let parsed_amount = bitcoin::Amount::from_sat(amount);
+        let parsed_amount = amount.map(bitcoin::Amount::from_sat);
         let wallet = self.held_wallet(&wallet_id).await?;
         let summary = wallet.read().await.mint(parsed_amount).await?;
 

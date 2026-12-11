@@ -5158,7 +5158,7 @@ impl SseDecode for crate::api::WalletMintRequest {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_walletId = <String>::sse_decode(deserializer);
-        let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_amount = <Option<u64>>::sse_decode(deserializer);
         return crate::api::WalletMintRequest {
             wallet_id: var_walletId,
             amount: var_amount,
@@ -10265,7 +10265,7 @@ impl SseEncode for crate::api::WalletMintRequest {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.wallet_id, serializer);
-        <u64>::sse_encode(self.amount, serializer);
+        <Option<u64>>::sse_encode(self.amount, serializer);
     }
 }
 

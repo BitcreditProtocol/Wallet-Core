@@ -2424,7 +2424,7 @@ pub struct WalletEstimateMeltFeeRate {
 #[derive(Debug, Clone)]
 pub struct WalletMintRequest {
     pub wallet_id: String,
-    pub amount: u64,
+    pub amount: Option<u64>,
 }
 
 #[derive(Debug, Clone)]

@@ -2401,9 +2401,9 @@ class WalletMintQuotesResponse {
 
 class WalletMintRequest {
   final String walletId;
-  final BigInt amount;
+  final BigInt? amount;
 
-  const WalletMintRequest({required this.walletId, required this.amount});
+  const WalletMintRequest({required this.walletId, this.amount});
 
   @override
   int get hashCode => walletId.hashCode ^ amount.hashCode;

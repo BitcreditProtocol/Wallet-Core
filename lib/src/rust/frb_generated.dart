@@ -5298,7 +5298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return WalletMintRequest(
       walletId: dco_decode_String(arr[0]),
-      amount: dco_decode_u_64(arr[1]),
+      amount: dco_decode_opt_box_autoadd_u_64(arr[1]),
     );
   }
 
@@ -8091,7 +8091,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_walletId = sse_decode_String(deserializer);
-    var var_amount = sse_decode_u_64(deserializer);
+    var var_amount = sse_decode_opt_box_autoadd_u_64(deserializer);
     return WalletMintRequest(walletId: var_walletId, amount: var_amount);
   }
 
@@ -10668,7 +10668,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.walletId, serializer);
-    sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.amount, serializer);
   }
 
   @protected

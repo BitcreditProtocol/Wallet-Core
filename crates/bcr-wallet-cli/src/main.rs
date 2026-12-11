@@ -121,7 +121,7 @@ enum Commands {
         description: Option<String>,
     },
     #[command(name = "mint")]
-    Mint { id: String, amount: u64 },
+    Mint { id: String, amount: Option<u64> },
     #[command(name = "reclaim_mint")]
     ReclaimMint { id: String, quote_id: String },
     #[command(name = "mint_quotes")]
