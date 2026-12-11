@@ -37,7 +37,7 @@ use std::{
 use uuid::Uuid;
 
 #[async_trait]
-pub trait DebitPocketApi: super::PocketApi {
+pub trait UnitPocketApi: super::PocketApi {
     /// Reclaim the proofs for the given ys
     /// returns the amount reclaimed
     async fn reclaim_proofs(
@@ -130,7 +130,7 @@ pub trait DebitPocketApi: super::PocketApi {
         tstamp: u64,
         client_factory: &ClientFactory,
     ) -> Result<usize>;
-    fn with_beta_provider(&self, beta: Arc<dyn BetaProvider>) -> Box<dyn DebitPocketApi>;
+    fn with_beta_provider(&self, beta: Arc<dyn BetaProvider>) -> Box<dyn UnitPocketApi>;
 }
 
 #[derive(Debug, Clone)]
@@ -158,7 +158,7 @@ struct MeltReference {
     reservation: super::Reservation,
 }
 
-///////////////////////////////////////////// debit pocket
+///////////////////////////////////////////// unit pocket
 pub struct Pocket {
     pub unit: cashu::CurrencyUnit,
     pub pdb: Arc<dyn PocketRepository>,
@@ -1032,8 +1032,8 @@ impl super::PocketApi for Pocket {
 }
 
 #[async_trait]
-impl DebitPocketApi for Pocket {
-    fn with_beta_provider(&self, beta: Arc<dyn BetaProvider>) -> Box<dyn DebitPocketApi> {
+impl UnitPocketApi for Pocket {
+    fn with_beta_provider(&self, beta: Arc<dyn BetaProvider>) -> Box<dyn UnitPocketApi> {
         Box::new(Self {
             in_flight: self.in_flight.clone(),
             ..Self::new(
@@ -1728,8 +1728,8 @@ mod tests {
         external::mint::{MeltQuoteResult, MockClowderMintConnector},
         pocket::{
             PocketApi,
-            debit::DebitPocketApi,
             test_utils::tests::{mock_commitment_result, test_kinfos},
+            unit::UnitPocketApi,
         },
     };
     use bcr_common::{core_tests, wire::mint::OnchainMintResponse};
@@ -1941,7 +1941,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn debit_receive_proofs() {
+    async fn receive_proofs_into_pocket() {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
         let kid = info.id;
         let k_infos = test_kinfos(info);
@@ -2672,7 +2672,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn debit_reclaim_proofs() {
+    async fn reclaim_proofs_into_pocket() {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
         let kid = info.id;
         let k_infos = test_kinfos(info);
@@ -2729,7 +2729,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn debit_recover_pending_stale_proofs() {
+    async fn recover_pending_stale_proofs_into_pocket() {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
         let kid = info.id;
         let k_infos = test_kinfos(info);

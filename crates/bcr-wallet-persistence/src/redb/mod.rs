@@ -75,7 +75,7 @@ pub async fn build_pursedbs(
 pub async fn build_wallet_dbs(
     _db_version: u32,
     wallet_id: &str,
-    debit: &CurrencyUnit,
+    unit: &CurrencyUnit,
     db: Arc<Database>,
     seed: Seed,
 ) -> Result<(
@@ -89,18 +89,18 @@ pub async fn build_wallet_dbs(
 
     // Execute Migrations for wallet
     let wallet_namespace =
-        migration::collect_wallet_namespace(wallet_id.to_owned(), debit.to_owned(), keys);
+        migration::collect_wallet_namespace(wallet_id.to_owned(), unit.to_owned(), keys);
     migration::migrate_wallet(db.clone(), wallet_namespace).await?;
 
     let txdb = transaction::TransactionDB::new(db.clone(), wallet_id)?;
-    let debitdb = pocket::PocketDB::new(db.clone(), wallet_id, debit, keys)?;
-    let mintmeltdb = mintmelt::MintMeltDB::new(db.clone(), wallet_id, debit, keys)?;
+    let pocketdb = pocket::PocketDB::new(db.clone(), wallet_id, unit, keys)?;
+    let mintmeltdb = mintmelt::MintMeltDB::new(db.clone(), wallet_id, unit, keys)?;
     let nostrdb = nostr::NostrDB::new(db.clone(), wallet_id, keys)?;
     let pending_payment_requests_db =
         payment_request::PaymentRequestDB::new(db.clone(), wallet_id)?;
     Ok((
         txdb,
-        debitdb,
+        pocketdb,
         mintmeltdb,
         nostrdb,
         pending_payment_requests_db,

@@ -76,7 +76,7 @@ impl std::convert::From<WalletConfig> for WalletEntry {
             mint_keyset_infos: wallet.mint_keyset_infos,
             clowder_id: wallet.clowder_id,
             pub_key: wallet.pub_key,
-            debit: wallet.debit,
+            debit: wallet.unit,
             betas: wallet.betas,
             nostr_relays: wallet.nostr_relays,
         }
@@ -93,7 +93,7 @@ impl std::convert::From<WalletEntry> for WalletConfig {
             mint_keyset_infos: wallet.mint_keyset_infos,
             clowder_id: wallet.clowder_id,
             pub_key: wallet.pub_key,
-            debit: wallet.debit,
+            unit: wallet.debit,
             betas: wallet.betas,
             nostr_relays: wallet.nostr_relays,
         }
@@ -129,7 +129,7 @@ mod tests {
             mint_keyset_infos: HashMap::new(),
             clowder_id: clowder_keypair.public_key(),
             pub_key: wallet_keypair.public_key(),
-            debit: CurrencyUnit::Sat,
+            unit: CurrencyUnit::Sat,
             betas: vec![url::Url::parse("https://beta.example.com").expect("valid beta URL")],
             nostr_relays: vec![
                 RelayUrl::parse("wss://relay.example.com").expect("valid relay URL"),
@@ -204,7 +204,7 @@ mod tests {
         assert_eq!(migrated.mint_keyset_infos, original.mint_keyset_infos);
         assert_eq!(migrated.clowder_id, original.clowder_id);
         assert_eq!(migrated.pub_key, original.pub_key);
-        assert_eq!(migrated.debit, original.debit);
+        assert_eq!(migrated.unit, original.unit);
         assert_eq!(migrated.betas, original.betas);
         assert_eq!(migrated.nostr_relays, original.nostr_relays);
     }

@@ -77,7 +77,7 @@ fn crash_image(from: &Path, to: &Path) {
 
 async fn crash_wallet(
     client: Arc<dyn ClowderMintConnector>,
-    debit: MockDebitPocket,
+    pocket: MockUnitPocket,
     journal: Arc<dyn MigrationJournalRepository>,
     tx_repo: Arc<dyn TransactionRepository>,
     nostr_repo: Arc<dyn NostrRepository>,
@@ -90,7 +90,7 @@ async fn crash_wallet(
         tx_repo,
         Arc::new(MockContactStoreApi::new()),
         Arc::new(MockPaymentRequestStoreApi::new()),
-        Box::new(debit),
+        Box::new(pocket),
         journal,
         "wallet-1".to_owned(),
         "w-1".to_owned(),
@@ -190,8 +190,8 @@ impl SyncWorld {
         transport
     }
 
-    fn pocket(&self) -> MockDebitPocket {
-        let mut pocket = MockDebitPocket::new();
+    fn pocket(&self) -> MockUnitPocket {
+        let mut pocket = MockUnitPocket::new();
         pocket.expect_unit().return_const(CurrencyUnit::Sat);
         let (credited, committed) = (self.credited.clone(), self.committed.clone());
         pocket
@@ -368,8 +368,8 @@ async fn crash_consistency_sync_forget_at_each_await() {
     assert!(forgotten > 5, "only {forgotten} await points were reached");
 }
 
-fn mint_pocket(received: Arc<StdMutex<Vec<cashu::Proof>>>) -> MockDebitPocket {
-    let mut pocket = MockDebitPocket::new();
+fn mint_pocket(received: Arc<StdMutex<Vec<cashu::Proof>>>) -> MockUnitPocket {
+    let mut pocket = MockUnitPocket::new();
     pocket.expect_unit().return_const(CurrencyUnit::Sat);
     let swapped = received.clone();
     pocket
@@ -416,7 +416,7 @@ async fn crash_consistency_journal_forget_at_each_await() {
         {
             let mut w = wlt.write().await;
             w.tx_repo = txs.clone();
-            w.debit = Box::new(mint_pocket(t.received.clone()));
+            w.pocket = Box::new(mint_pocket(t.received.clone()));
         }
 
         let reclaiming = wlt.clone();

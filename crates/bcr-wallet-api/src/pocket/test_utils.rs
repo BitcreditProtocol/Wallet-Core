@@ -3,7 +3,7 @@ pub mod tests {
     use crate::external::mint::ClowderMintConnector;
     use crate::pocket::{
         PocketApi,
-        debit::{DebitPocketApi, MeltProtestResult, ProtestResult},
+        unit::{MeltProtestResult, ProtestResult, UnitPocketApi},
     };
     use crate::types::{MeltSummary, MintSummary, SendSummary};
     use crate::wallet::types::SwapConfig;
@@ -126,10 +126,10 @@ pub mod tests {
     }
 
     mockall::mock! {
-        pub DebitPocket {}
+        pub UnitPocket {}
 
         #[async_trait]
-        impl PocketApi for DebitPocket {
+        impl PocketApi for UnitPocket {
             fn unit(&self) -> CurrencyUnit;
             async fn balance(&self,
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
@@ -180,7 +180,7 @@ pub mod tests {
         }
 
         #[async_trait]
-        impl DebitPocketApi for DebitPocket {
+        impl UnitPocketApi for UnitPocket {
             async fn reclaim_proofs(
                 &self,
                 ys: &[cashu::PublicKey],
@@ -222,7 +222,7 @@ pub mod tests {
             async fn check_pending_mints(
                 &self,
                 client: Arc<dyn ClowderMintConnector>,
-            ) -> Result<BTreeMap<Uuid, crate::pocket::debit::CheckPendingMintResult>>;
+            ) -> Result<BTreeMap<Uuid, crate::pocket::unit::CheckPendingMintResult>>;
             async fn check_pending_commitments(
                 &self,
                 tstamp: u64,
@@ -262,7 +262,7 @@ pub mod tests {
             fn with_beta_provider(
                 &self,
                 beta: Arc<dyn crate::pocket::BetaProvider>,
-            ) -> Box<dyn DebitPocketApi>;
+            ) -> Box<dyn UnitPocketApi>;
         }
     }
 }

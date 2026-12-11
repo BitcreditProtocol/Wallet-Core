@@ -26,8 +26,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
-pub mod debit;
 mod restore;
+pub mod unit;
 pub use restore::RestoreSummary;
 #[cfg(test)]
 pub mod test_utils;

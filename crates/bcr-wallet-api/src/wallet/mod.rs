@@ -9,7 +9,7 @@ use crate::{
     error::{Error, Result},
     events::{EventBus, WalletEventKind},
     external::mint::ClientFactory,
-    pocket::{RestoreSummary, add_amounts, debit::DebitPocketApi},
+    pocket::{RestoreSummary, add_amounts, unit::UnitPocketApi},
     types::PaymentSummary,
     wallet::{
         api::WalletApi,
@@ -114,7 +114,7 @@ pub struct Wallet {
     tx_repo: Arc<dyn TransactionRepository>,
     contact_repo: Arc<dyn ContactStoreApi>,
     payment_request_repo: Arc<dyn PaymentRequestStoreApi>,
-    debit: Box<dyn DebitPocketApi>,
+    pocket: Box<dyn UnitPocketApi>,
     journal: Arc<dyn MigrationJournalRepository>,
     swapped_in: std::sync::Mutex<HashSet<cashu::PublicKey>>,
     name: String,
@@ -158,7 +158,7 @@ impl Wallet {
         tx_repo: Arc<dyn TransactionRepository>,
         contact_repo: Arc<dyn ContactStoreApi>,
         payment_request_repo: Arc<dyn PaymentRequestStoreApi>,
-        debit: Box<dyn DebitPocketApi>,
+        pocket: Box<dyn UnitPocketApi>,
         journal: Arc<dyn MigrationJournalRepository>,
         name: String,
         id: String,
@@ -183,7 +183,7 @@ impl Wallet {
                 tx_repo,
                 contact_repo,
                 payment_request_repo,
-                debit,
+                pocket,
                 journal,
                 swapped_in: std::sync::Mutex::new(HashSet::new()),
                 name,
@@ -797,7 +797,7 @@ impl Wallet {
 
     async fn swap_exchanged(
         &self,
-        debit: &dyn DebitPocketApi,
+        pocket: &dyn UnitPocketApi,
         substitute: Arc<dyn ClowderMintConnector>,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         proofs: Vec<Proof>,
@@ -812,13 +812,13 @@ impl Wallet {
             .map(|(id, info)| ((*id).into(), info.clone()))
             .collect();
         let planned = crate::pocket::sum_amounts(prepare_swap(&proofs, &infos)?.into_values())?;
-        let e = match debit
+        let e = match pocket
             .receive_proofs(substitute.clone(), keysets_info, proofs, swap_config)
             .await
         {
             Ok((amount, _, commitment)) => {
                 if let Some(commitment) = commitment {
-                    debit.delete_swap_commitment(commitment).await;
+                    pocket.delete_swap_commitment(commitment).await;
                 }
                 return Ok(amount);
             }
@@ -833,7 +833,9 @@ impl Wallet {
             if states.len() != expected || states.iter().any(|s| s.state != cashu::State::Spent) {
                 return Ok(false);
             }
-            debit.restore_local_proofs(keysets_info, substitute).await?;
+            pocket
+                .restore_local_proofs(keysets_info, substitute)
+                .await?;
             Ok::<_, Error>(true)
         }
         .await;
@@ -1009,7 +1011,7 @@ impl Wallet {
             return Ok(());
         }
         self.swap_exchanged(
-            self.debit.as_ref(),
+            self.pocket.as_ref(),
             self.client.clone(),
             &self.mint_keyset_infos,
             unlocked,
@@ -1073,7 +1075,7 @@ impl Wallet {
             Amount::ZERO
         } else {
             self.swap_exchanged(
-                self.debit.as_ref(),
+                self.pocket.as_ref(),
                 self.client.clone(),
                 keysets_info,
                 unlocked,
@@ -1256,8 +1258,8 @@ impl Wallet {
         })
     }
 
-    pub fn debit_unit(&self) -> CurrencyUnit {
-        self.debit.unit()
+    pub fn unit(&self) -> CurrencyUnit {
+        self.pocket.unit()
     }
 
     pub async fn balance(&self) -> Result<WalletBalance> {
@@ -1299,7 +1301,7 @@ impl Wallet {
             })
             .collect();
         let journaled = crate::pocket::balance_of(proofs.iter().copied(), keysets_info)?;
-        let balance = self.debit.balance(keysets_info).await?;
+        let balance = self.pocket.balance(keysets_info).await?;
         let debit = add_amounts(balance.debit, journaled.debit)?;
         let credit = add_amounts(balance.credit, journaled.credit)?;
         Ok(WalletBalance {
@@ -1312,7 +1314,7 @@ impl Wallet {
     pub async fn restore_local_proofs(&self) -> Result<RestoreSummary> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
         let summary = self
-            .debit
+            .pocket
             .restore_local_proofs(&keysets_info, self.client.clone())
             .await?;
         if summary.restored > 0 {
@@ -1420,7 +1422,7 @@ impl Wallet {
             .flat_map(|tx| tx.ys)
             .collect();
         let recovered = self
-            .debit
+            .pocket
             .recover_pending_stale_proofs(
                 &pending_txs_ys,
                 &infos,
@@ -1438,7 +1440,7 @@ impl Wallet {
 
     pub async fn clean_up_spent_proofs(&self) -> Result<usize> {
         let cleaned_up = self
-            .debit
+            .pocket
             .clean_up_spent_proofs(self.client.clone())
             .await?;
         Ok(cleaned_up)
@@ -1459,7 +1461,7 @@ impl Wallet {
             url: self.client.mint_url().to_owned(),
         });
         // get foreign mint proofs and collect by clowder id
-        let foreign_mint_proofs = self.debit.fetch_foreign_mint_proofs().await?;
+        let foreign_mint_proofs = self.pocket.fetch_foreign_mint_proofs().await?;
         // an exchange refund's alpha may be several hops away, so it is not necessarily one of
         // our own clowder's betas: add it from the proof's own reason instead
         let mut known_clowder_ids: HashSet<secp256k1::PublicKey> =
@@ -1526,7 +1528,7 @@ impl Wallet {
                         spent_ys.len(),
                         mint.url
                     );
-                    self.debit
+                    self.pocket
                         .delete_foreign_mint_proofs(mint.clowder_id, spent_ys)
                         .await;
                 }
@@ -1549,7 +1551,7 @@ impl Wallet {
                         );
                         reclaimed = add_amounts(reclaimed, amount)?;
                         // if everything went well, delete the foreign mint proofs
-                        self.debit
+                        self.pocket
                             .delete_foreign_mint_proofs(mint.clowder_id, unspent_ys)
                             .await;
                     }
@@ -1573,7 +1575,7 @@ impl Wallet {
         let token = Token::BitcrV5(
             BitcrTokenV5::new(
                 NodeId::new(mint.clowder_id, self.network()),
-                self.debit_unit(),
+                self.unit(),
                 proofs.into_iter().map(|p| p.into()).collect(),
             )
             .with_mint_url(to_mint_url(&mint.url).to_string())
@@ -1602,7 +1604,7 @@ impl Wallet {
             match self.reclaim_foreign_proofs(mint, vec![proof]).await {
                 Ok(_) => {
                     reclaimed += amount;
-                    self.debit
+                    self.pocket
                         .delete_foreign_mint_proofs(mint.clowder_id, vec![y])
                         .await;
                 }
@@ -1619,7 +1621,7 @@ impl Wallet {
                 rejected.len(),
                 mint.url
             );
-            self.debit
+            self.pocket
                 .delete_foreign_mint_proofs(mint.clowder_id, rejected)
                 .await;
         }
@@ -1650,7 +1652,7 @@ impl Wallet {
         if !util::tx_can_be_refreshed(&tx) {
             return Err(Error::TransactionCantBeReclaimed(tx_id));
         }
-        if tx.unit != self.debit.unit() {
+        if tx.unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(tx.unit.to_string()));
         }
 
@@ -1667,7 +1669,7 @@ impl Wallet {
                 self.reclaim_journaled(entries, &infos).await?
             }
             None => {
-                self.debit
+                self.pocket
                     .reclaim_proofs(&tx.ys, &infos, self.client.clone(), self.swap_config())
                     .await?
             }
@@ -1745,7 +1747,7 @@ impl Wallet {
         contact_node_id: Option<NodeId>,
         nostr_event_id: Option<EventId>,
     ) -> Result<Uuid> {
-        if unit != self.debit.unit() {
+        if unit != self.pocket.unit() {
             return Err(Error::InvalidCurrencyUnit(unit.to_string()));
         }
         let tx_id = match nostr_event_id {
@@ -1859,7 +1861,7 @@ impl Wallet {
             linked_txs: vec![],
         };
         let (stored_amount, ys, commitment) = self
-            .debit
+            .pocket
             .receive_proofs(
                 self.client.clone(),
                 alpha_keysets_info,
@@ -1871,7 +1873,7 @@ impl Wallet {
             )
             .await?;
         if let Some(hash_lock) = exchange_hash_lock
-            && let Err(e) = self.debit.delete_exchange_record(hash_lock).await
+            && let Err(e) = self.pocket.delete_exchange_record(hash_lock).await
         {
             tracing::warn!("Could not delete exchange record after storing its proofs: {e}");
         }
@@ -1879,7 +1881,7 @@ impl Wallet {
             .store_tx(crate::pocket::received(tx, ys, stored_amount))
             .await?;
         if let Some(commitment) = commitment {
-            self.debit.delete_swap_commitment(commitment).await;
+            self.pocket.delete_swap_commitment(commitment).await;
         }
         Ok(txid)
     }
@@ -1893,7 +1895,7 @@ impl Wallet {
         evidence_digest: [u8; 32],
     ) -> Result<Vec<Proof>> {
         // P2PK secret
-        let wallet_pk = self.debit.exchange_key(&proofs)?;
+        let wallet_pk = self.pocket.exchange_key(&proofs)?;
 
         let secrets: Vec<_> = proofs.iter().map(|p| p.secret.clone()).collect();
         let beta_proofs = util::post_offline_exchange(
@@ -1987,7 +1989,7 @@ impl Wallet {
             locked_proofs: None,
         };
         let locked_alpha_proofs = self
-            .debit
+            .pocket
             .lock_exchange(
                 record,
                 lock.keysets,
@@ -2038,7 +2040,7 @@ impl Wallet {
     }
 
     pub async fn refund_expired_exchanges(&self, tstamp: u64) -> Result<usize> {
-        self.debit
+        self.pocket
             .refund_expired_exchanges(tstamp, self.client_factory.as_ref())
             .await
     }
@@ -2112,13 +2114,13 @@ impl Wallet {
             return Err(Error::EmptyToken(token_teaser));
         }
 
-        let tx_id = if token.unit().is_some() && token.unit() == Some(self.debit.unit()) {
-            tracing::debug!("import debit token");
+        let tx_id = if token.unit().is_some() && token.unit() == Some(self.pocket.unit()) {
+            tracing::debug!("import token");
 
             self._receive_proofs(
                 &keysets_info,
                 proofs.into_iter().map(|p| p.into()).collect(),
-                self.debit.unit(),
+                self.pocket.unit(),
                 token_mint_url,
                 intermint_infos,
                 tstamp,
@@ -2456,7 +2458,7 @@ impl Wallet {
     pub async fn dev_mode_detailed_balance(&self) -> Result<Vec<WalletDetailedBalanceEntry>> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
 
-        let detailed_balance = self.debit.dev_mode_detailed_balance(&keysets_info).await?;
+        let detailed_balance = self.pocket.dev_mode_detailed_balance(&keysets_info).await?;
         let mut res = Vec::with_capacity(detailed_balance.len());
         for (kid, (final_expiry, amount)) in detailed_balance.into_iter() {
             res.push(WalletDetailedBalanceEntry {
@@ -2511,7 +2513,7 @@ impl Wallet {
     ) -> Result<PaymentSummary> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
 
-        let s_summary = self.debit.prepare_send(amount, &infos).await?;
+        let s_summary = self.pocket.prepare_send(amount, &infos).await?;
         let mut summary = PaymentSummary::from(s_summary);
         summary.ptype = if payment_request_id.is_some() {
             PaymentType::PaymentRequest

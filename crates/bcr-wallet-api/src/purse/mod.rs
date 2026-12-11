@@ -638,7 +638,7 @@ pub(crate) mod tests {
             mint: url::Url::from_str("https://example.com").unwrap(),
             mint_keyset_infos: HashMap::new(),
             clowder_id: test_pub_key(),
-            debit: CurrencyUnit::Sat,
+            unit: CurrencyUnit::Sat,
             pub_key: test_pub_key(),
             betas: vec![],
             nostr_relays: vec![],
