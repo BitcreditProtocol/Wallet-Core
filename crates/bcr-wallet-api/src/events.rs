@@ -96,6 +96,7 @@ mod tests {
             network: wlt_cfg().network,
             default_mint_url: wlt_cfg().mint,
             nostr_relays: vec![],
+            betas: vec![],
         });
         wlt
     }

@@ -57,7 +57,8 @@ Non-negotiables:
 - **Persistence is versioned and migrated.** Every stored record is a versioned borsh envelope, some
   encrypted with the wallet key. Changing a `Stored*` struct means a new `migration_000N.rs` in
   `crates/bcr-wallet-persistence/src/redb/migration/`, registered in its `mod.rs`; migrations run at
-  DB open and are tracked in the `migrations` table. Flag it as a breaking DB change in the CHANGELOG.
+  DB open and are tracked in the `migrations` table. Flag it in the CHANGELOG as
+  `(breaking DB change)`, without the migration number.
 - **One currency unit.** The debit unit is Cashu `CurrencyUnit::Sat` from `bcr-common`; wallet
   creation rejects mints without a `Sat` keyset or with more than one unit. `credit` vs `debit`
   in a balance derives from each keyset's `final_expiry`, not from a separate unit; the credit
