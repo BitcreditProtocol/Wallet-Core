@@ -255,6 +255,7 @@ impl WalletApi for super::Wallet {
         description: Option<String>,
     ) -> Result<PaymentSummary> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
+        let credit_fee_ppk = self.client.get_credit_exchange_fee_ppk().await?;
 
         let m_summary = self
             .pocket
@@ -263,6 +264,7 @@ impl WalletApi for super::Wallet {
                 amount.to_sat(),
                 network_fee.to_sat(),
                 melt_fee.to_sat(),
+                credit_fee_ppk,
                 &infos,
                 self.client.clone(),
                 self.swap_config(),

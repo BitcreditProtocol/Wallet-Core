@@ -138,11 +138,13 @@ fn validate_melt_quote_response(
     amount: bitcoin::Amount,
     network_fee: bitcoin::Amount,
     melt_fee: bitcoin::Amount,
+    credit_fee: bitcoin::Amount,
     now: u64,
 ) -> Result<()> {
     let matches = response_body.amount == amount
         && response_body.network_fee == network_fee
         && response_body.melt_fee == melt_fee
+        && response_body.credit_fee == credit_fee
         && response_body.expiry > now + MELT_QUOTE_EXPIRY_MARGIN_SECS;
     if !matches {
         return Err(Error::MeltQuoteMismatch);
@@ -156,6 +158,7 @@ async fn post_melt_quote_onchain_inner(
     amount: bitcoin::Amount,
     network_fee: bitcoin::Amount,
     melt_fee: bitcoin::Amount,
+    credit_fee: bitcoin::Amount,
     address: bitcoin::Address<bitcoin::address::NetworkUnchecked>,
     alpha_pk: secp256k1::PublicKey,
     attestation: wire_attestation::IssuanceAttestation,
@@ -190,7 +193,14 @@ async fn post_melt_quote_onchain_inner(
         return Err(Error::MeltQuoteMismatch);
     }
     let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
-    validate_melt_quote_response(&response_body, amount, network_fee, melt_fee, now)?;
+    validate_melt_quote_response(
+        &response_body,
+        amount,
+        network_fee,
+        melt_fee,
+        credit_fee,
+        now,
+    )?;
     Ok(MeltQuoteResult {
         quote_id: response_body.quote,
         expiry: response_body.expiry,
@@ -272,12 +282,14 @@ pub trait ClowderMintConnector: SendSync + std::fmt::Debug {
         req: &wire_swap::SwapProtestRequest,
     ) -> Result<ProtestOutcome<Vec<ecash::BlindSignature>>>;
     async fn post_melt_estimate_onchain(&self, amount: bitcoin::Amount) -> Result<MeltEstimation>;
+    async fn get_credit_exchange_fee_ppk(&self) -> Result<u64>;
     async fn post_melt_quote_onchain(
         &self,
         inputs: Vec<cashu::Proof>,
         amount: bitcoin::Amount,
         network_fee: bitcoin::Amount,
         melt_fee: bitcoin::Amount,
+        credit_fee: bitcoin::Amount,
         address: bitcoin::Address<bitcoin::address::NetworkUnchecked>,
         alpha_pk: secp256k1::PublicKey,
         attestation: wire_attestation::IssuanceAttestation,
@@ -578,12 +590,18 @@ impl ClowderMintConnector for HttpClientExt {
         })
     }
 
+    async fn get_credit_exchange_fee_ppk(&self) -> Result<u64> {
+        let config = timed(self.request_timeout, self.main.onchain_melt_config()).await?;
+        Ok(config.credit_exchange_fee_ppk)
+    }
+
     async fn post_melt_quote_onchain(
         &self,
         inputs: Vec<cashu::Proof>,
         amount: bitcoin::Amount,
         network_fee: bitcoin::Amount,
         melt_fee: bitcoin::Amount,
+        credit_fee: bitcoin::Amount,
         address: bitcoin::Address<bitcoin::address::NetworkUnchecked>,
         alpha_pk: secp256k1::PublicKey,
         attestation: wire_attestation::IssuanceAttestation,
@@ -596,6 +614,7 @@ impl ClowderMintConnector for HttpClientExt {
                 amount,
                 network_fee,
                 melt_fee,
+                credit_fee,
                 address,
                 alpha_pk,
                 attestation,
@@ -975,12 +994,18 @@ impl ClowderMintConnector for SentinelClient {
         })
     }
 
+    async fn get_credit_exchange_fee_ppk(&self) -> Result<u64> {
+        let config = timed(self.request_timeout, self.main.onchain_melt_config()).await?;
+        Ok(config.credit_exchange_fee_ppk)
+    }
+
     async fn post_melt_quote_onchain(
         &self,
         inputs: Vec<cashu::Proof>,
         amount: bitcoin::Amount,
         network_fee: bitcoin::Amount,
         melt_fee: bitcoin::Amount,
+        credit_fee: bitcoin::Amount,
         address: bitcoin::Address<bitcoin::address::NetworkUnchecked>,
         alpha_pk: secp256k1::PublicKey,
         attestation: wire_attestation::IssuanceAttestation,
@@ -993,6 +1018,7 @@ impl ClowderMintConnector for SentinelClient {
                 amount,
                 network_fee,
                 melt_fee,
+                credit_fee,
                 address,
                 alpha_pk,
                 attestation,
@@ -1221,6 +1247,7 @@ mod tests {
             amount: bitcoin::Amount::from_sat(100),
             network_fee: bitcoin::Amount::from_sat(10),
             melt_fee: bitcoin::Amount::from_sat(1),
+            credit_fee: bitcoin::Amount::ZERO,
             expiry: 1_000_000,
             wallet_key: *wallet_key,
         }
@@ -1235,6 +1262,7 @@ mod tests {
                 bitcoin::Amount::from_sat(100),
                 bitcoin::Amount::from_sat(10),
                 bitcoin::Amount::from_sat(1),
+                bitcoin::Amount::ZERO,
                 999_000,
             )
             .is_ok()
@@ -1249,6 +1277,7 @@ mod tests {
             bitcoin::Amount::from_sat(101),
             bitcoin::Amount::from_sat(10),
             bitcoin::Amount::from_sat(1),
+            bitcoin::Amount::ZERO,
             999_000,
         );
         assert!(matches!(result, Err(Error::MeltQuoteMismatch)));
@@ -1262,6 +1291,7 @@ mod tests {
             bitcoin::Amount::from_sat(100),
             bitcoin::Amount::from_sat(11),
             bitcoin::Amount::from_sat(1),
+            bitcoin::Amount::ZERO,
             999_000,
         );
         assert!(matches!(result, Err(Error::MeltQuoteMismatch)));
@@ -1276,9 +1306,27 @@ mod tests {
                 bitcoin::Amount::from_sat(100),
                 bitcoin::Amount::from_sat(10),
                 bitcoin::Amount::from_sat(expected),
+                bitcoin::Amount::ZERO,
                 999_000,
             );
             assert!(matches!(result, Err(Error::MeltQuoteMismatch)));
+        }
+    }
+
+    #[test]
+    fn validate_melt_quote_response_checks_credit_fee() {
+        let mut body = valid_response_body();
+        body.credit_fee = bitcoin::Amount::from_sat(3);
+        for (expected, ok) in [(3, true), (0, false), (2, false), (4, false)] {
+            let result = validate_melt_quote_response(
+                &body,
+                bitcoin::Amount::from_sat(100),
+                bitcoin::Amount::from_sat(10),
+                bitcoin::Amount::from_sat(1),
+                bitcoin::Amount::from_sat(expected),
+                999_000,
+            );
+            assert_eq!(result.is_ok(), ok);
         }
     }
 
@@ -1291,6 +1339,7 @@ mod tests {
             bitcoin::Amount::from_sat(100),
             bitcoin::Amount::from_sat(10),
             bitcoin::Amount::from_sat(1),
+            bitcoin::Amount::ZERO,
             now,
         );
         assert!(matches!(result, Err(Error::MeltQuoteMismatch)));
@@ -1305,6 +1354,7 @@ mod tests {
             bitcoin::Amount::from_sat(100),
             bitcoin::Amount::from_sat(10),
             bitcoin::Amount::from_sat(1),
+            bitcoin::Amount::ZERO,
             now,
         );
         assert!(matches!(result, Err(Error::MeltQuoteMismatch)));
@@ -1319,6 +1369,7 @@ mod tests {
             bitcoin::Amount::from_sat(100),
             bitcoin::Amount::from_sat(10),
             bitcoin::Amount::from_sat(1),
+            bitcoin::Amount::ZERO,
             now,
         );
         assert!(result.is_ok());

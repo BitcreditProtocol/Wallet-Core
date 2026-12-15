@@ -206,6 +206,7 @@ pub mod tests {
                 amount: u64,
                 network_fee: u64,
                 melt_fee: u64,
+                credit_fee_ppk: u64,
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
                 client: Arc<dyn ClowderMintConnector>,
                 swap_config: SwapConfig,
