@@ -721,10 +721,6 @@ impl Pocket {
 
 #[async_trait]
 impl super::PocketApi for Pocket {
-    fn unit(&self) -> CurrencyUnit {
-        self.unit.clone()
-    }
-
     async fn balance(
         &self,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,

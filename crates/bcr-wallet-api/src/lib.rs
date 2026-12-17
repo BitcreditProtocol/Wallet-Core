@@ -1539,7 +1539,7 @@ async fn create_new_wallet(
         Some(u) => u,
         None => {
             let currencies = currencies.iter().cloned().collect();
-            return Err(Error::NoDebitCurrencyInMint(currencies));
+            return Err(Error::DefaultUnitNotInMint(currencies));
         }
     };
 
@@ -1620,6 +1620,12 @@ async fn build_wallet(
         seed,
         beta_provider,
     ));
+    let slot = wallet::pockets::PocketSlot {
+        pocket,
+        journal: pocketdb,
+    };
+    let slots = wallet::pockets::PocketSlots::from([(w_cfg.unit.clone(), slot)]);
+    let pockets = wallet::pockets::Pockets::new(w_cfg.unit, slots);
     // Wrap the client with SentinelClient to send events to sentinel nodes
     let client = {
         let cl = external::mint::SentinelClient::new(client);
@@ -1633,8 +1639,7 @@ async fn build_wallet(
         Arc::new(tx_repo),
         contactdb,
         Arc::new(pending_incoming_payment_request_db),
-        pocket,
-        pocketdb,
+        pockets,
         w_cfg.name,
         w_cfg.wallet_id,
         w_cfg.pub_key,

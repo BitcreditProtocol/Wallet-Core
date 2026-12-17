@@ -2962,7 +2962,7 @@ impl From<BcrWalletError> for WalletError {
             BcrWalletError::InactiveKeyset(_) => {
                 WalletError::bad_request(value.to_string(), WalletErrorCode::InactiveKeyset)
             }
-            BcrWalletError::NoDebitCurrencyInMint(_) => {
+            BcrWalletError::DefaultUnitNotInMint(_) => {
                 WalletError::bad_request(value.to_string(), WalletErrorCode::NoDebitCurrencyInMint)
             }
             BcrWalletError::InvalidNetwork(_, _) => {

@@ -90,8 +90,7 @@ async fn crash_wallet(
         tx_repo,
         Arc::new(MockContactStoreApi::new()),
         Arc::new(MockPaymentRequestStoreApi::new()),
-        Box::new(pocket),
-        journal,
+        super::sat_pockets(Box::new(pocket), journal),
         "wallet-1".to_owned(),
         "w-1".to_owned(),
         test_pub_key(),
@@ -192,7 +191,6 @@ impl SyncWorld {
 
     fn pocket(&self) -> MockUnitPocket {
         let mut pocket = MockUnitPocket::new();
-        pocket.expect_unit().return_const(CurrencyUnit::Sat);
         let (credited, committed) = (self.credited.clone(), self.committed.clone());
         pocket
             .expect_receive_proofs()
@@ -370,7 +368,6 @@ async fn crash_consistency_sync_forget_at_each_await() {
 
 fn mint_pocket(received: Arc<StdMutex<Vec<cashu::Proof>>>) -> MockUnitPocket {
     let mut pocket = MockUnitPocket::new();
-    pocket.expect_unit().return_const(CurrencyUnit::Sat);
     let swapped = received.clone();
     pocket
         .expect_receive_proofs()
@@ -416,7 +413,7 @@ async fn crash_consistency_journal_forget_at_each_await() {
         {
             let mut w = wlt.write().await;
             w.tx_repo = txs.clone();
-            w.pocket = Box::new(mint_pocket(t.received.clone()));
+            w.pockets.default_slot_mut().pocket = Box::new(mint_pocket(t.received.clone()));
         }
 
         let reclaiming = wlt.clone();

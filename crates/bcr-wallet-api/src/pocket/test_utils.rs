@@ -132,7 +132,6 @@ pub mod tests {
 
         #[async_trait]
         impl PocketApi for UnitPocket {
-            fn unit(&self) -> CurrencyUnit;
             async fn balance(&self,
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
             ) -> Result<crate::pocket::PocketBalance>;
