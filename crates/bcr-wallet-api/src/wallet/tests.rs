@@ -39,7 +39,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::*;
-use crate::wallet::pockets::{PocketSlot, PocketSlots};
+use crate::wallet::pockets::{PocketFactory, PocketSlot, PocketSlots};
 use crate::{
     external::mint::{HttpClientExt, MockClowderMintConnector},
     pocket::{
@@ -195,6 +195,7 @@ async fn wallet_with_pocket(
         Arc::new(ctx.contact_repo),
         Arc::new(ctx.payment_request_repo),
         sat_pockets(pocket, Arc::new(ctx.journal)),
+        unused_pocket_factory(),
         "wallet-1".to_owned(),
         "w-1".to_owned(),
         test_pub_key(),
@@ -221,6 +222,10 @@ fn test_beta(url: &url::Url, n: u8) -> WalletBeta {
         url: url.clone(),
         clowder_id: Some(beta_id(n)),
     }
+}
+
+pub(super) fn unused_pocket_factory() -> Arc<PocketFactory> {
+    Arc::new(|_, _| panic!("unexpected creation of a new pocket"))
 }
 
 pub(super) fn sat_pockets(
