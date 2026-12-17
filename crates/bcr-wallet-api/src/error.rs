@@ -88,8 +88,8 @@ pub enum Error {
     NoPrepareRef(uuid::Uuid),
     #[error("transaction can't be reclaimed - not outgoing or pending {0}")]
     TransactionCantBeReclaimed(uuid::Uuid),
-    #[error("Mint not supporting debit currency")]
-    NoDebitCurrencyInMint(Vec<cashu::CurrencyUnit>),
+    #[error("Mint offers no keyset in the default unit, only {0:?}")]
+    DefaultUnitNotInMint(Vec<cashu::CurrencyUnit>),
     #[error("network mismatch, ours: {0}, theirs: {1}")]
     InvalidNetwork(bitcoin::Network, bitcoin::Network),
     #[error("invalid name")]

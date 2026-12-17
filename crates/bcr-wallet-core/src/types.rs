@@ -44,6 +44,7 @@ pub struct WalletConfig {
     pub mint: url::Url,
     pub mint_keyset_infos: HashMap<ecash::Id, KeySetInfo>,
     pub clowder_id: secp256k1::PublicKey,
+    /// The default unit: it serves calls that name no unit.
     pub unit: CurrencyUnit,
     pub pub_key: secp256k1::PublicKey,
     pub betas: Vec<WalletBeta>,

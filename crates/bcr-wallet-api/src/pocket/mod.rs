@@ -37,7 +37,6 @@ pub mod test_utils;
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait PocketApi: SendSync {
-    fn unit(&self) -> CurrencyUnit;
     async fn balance(&self, keysets_info: &HashMap<ecash::Id, KeySetInfo>)
     -> Result<PocketBalance>;
     async fn receive_proofs(
