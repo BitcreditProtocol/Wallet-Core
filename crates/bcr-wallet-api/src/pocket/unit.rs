@@ -4557,6 +4557,10 @@ mod tests {
         let (credit, credit_keyset) = core_tests::generate_random_ecash_keyset();
         let (debit, debit_keyset) = core_tests::generate_random_ecash_keyset();
         let mut k_infos = credit_infos(credit);
+        // expires before the debit keyset's `None`, which is what the tie on amount falls to
+        k_infos
+            .values_mut()
+            .for_each(|info| info.final_expiry = Some(u64::MAX - 1));
         k_infos.extend(test_kinfos(debit));
         let credit_proofs =
             core_tests::generate_random_ecash_proofs(&credit_keyset, &[Amount::from(32u64)]);
