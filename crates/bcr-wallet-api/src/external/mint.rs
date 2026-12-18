@@ -1299,10 +1299,7 @@ mod tests {
             let inputs = bcr_common::core_tests::generate_random_ecash_proofs(
                 &keyset,
                 &[cashu::Amount::from(8u64)],
-            )
-            .into_iter()
-            .map(cashu::Proof::from)
-            .collect();
+            );
             let result = client
                 .post_melt_quote_onchain(
                     inputs,
