@@ -239,6 +239,70 @@ pub(super) fn sat_pockets(
     )
 }
 
+fn balance_test_slot(debit: u64, credit: u64, entries: Vec<MigrationJournalEntry>) -> PocketSlot {
+    let mut pocket = MockUnitPocket::new();
+    pocket.expect_balance().times(1).returning(move |_| {
+        Ok(crate::pocket::PocketBalance {
+            debit: Amount::from(debit),
+            credit: Amount::from(credit),
+        })
+    });
+    let entries: HashMap<_, _> = entries
+        .into_iter()
+        .map(|entry| (entry.proof.y().unwrap(), entry))
+        .collect();
+    let mut journal = MockMigrationJournalRepository::new();
+    journal
+        .expect_load()
+        .times(1)
+        .returning(move || Ok(entries.clone()));
+    PocketSlot {
+        pocket: Box::new(pocket),
+        journal: Arc::new(journal),
+    }
+}
+
+fn balance_test_journal_entry(
+    unit: CurrencyUnit,
+    seed: [u8; 32],
+    amount: u64,
+    final_expiry: Option<u64>,
+) -> (KeySetInfo, MigrationJournalEntry) {
+    let (template, _) = core_tests::generate_random_ecash_keyset();
+    let keyset = cashu::MintKeySet::generate_from_seed(
+        SECP256K1,
+        &seed,
+        &[1, 2, 4, 8, 16, 32],
+        unit.clone(),
+        template.derivation_path,
+        0,
+        final_expiry,
+        cashu::nut02::KeySetVersion::Version01,
+    );
+    let info = KeySetInfo {
+        id: keyset.id.into(),
+        unit: unit.try_into().unwrap(),
+        active: true,
+        input_fee_ppk: 0,
+        final_expiry,
+    };
+    let keyset: ecash::MintKeySet = keyset.try_into().unwrap();
+    let proof =
+        core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(amount)]).remove(0);
+    let entry = MigrationJournalEntry {
+        header: MigrationJournalHeader {
+            substitute_url: "https://substitute.test".parse().unwrap(),
+            substitute_clowder_id: test_other_pub_key(),
+            alpha_id: test_pub_key(),
+            evidence_digest: [0; 32],
+        },
+        proof,
+        exchange_key: cashu::SecretKey::generate(),
+        state: MigrationJournalState::Pending,
+    };
+    (info, entry)
+}
+
 async fn wallet_with_betas(
     w: Arc<RwLock<Wallet>>,
     betas: Vec<(WalletBeta, Arc<dyn ClowderMintConnector>)>,
@@ -6276,7 +6340,13 @@ async fn finish_migration_retries_the_swap_of_an_exchanged_held_input() {
     ));
     assert_eq!(t.received(), Amount::ZERO);
     assert_eq!(
-        wlt.read().await.balance().await.unwrap().total,
+        wlt.read()
+            .await
+            .balance()
+            .await
+            .unwrap()
+            .default_balance()
+            .total,
         Amount::from(4)
     );
     wlt.read().await.finish_migration().await.unwrap();
@@ -6311,7 +6381,102 @@ async fn balance_read_while_a_held_input_is_marked_swapped_counts_it_once() {
     finish.await.unwrap().unwrap();
     load.release.send(()).unwrap();
 
-    assert_eq!(balance.await.unwrap().unwrap().total, Amount::from(4));
+    assert_eq!(
+        balance.await.unwrap().unwrap().default_balance().total,
+        Amount::from(4)
+    );
+}
+
+#[tokio::test]
+async fn wallet_reports_balances_by_unit() {
+    let wlt = wallet(wallet_ctx()).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Eur,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, balance_test_slot(100, 50, vec![])),
+            (CurrencyUnit::Eur, balance_test_slot(200, 300, vec![])),
+        ]),
+    );
+    let balances = wlt.read().await.balance().await.unwrap();
+    assert_eq!(balances.by_unit().len(), 2);
+
+    let sat = &balances.by_unit()[&CurrencyUnit::Sat];
+    assert_eq!(sat.debit, Amount::from(100));
+    assert_eq!(sat.credit, Amount::from(50));
+    assert_eq!(sat.total, Amount::from(150));
+
+    let eur = &balances.by_unit()[&CurrencyUnit::Eur];
+    assert_eq!(eur.debit, Amount::from(200));
+    assert_eq!(eur.credit, Amount::from(300));
+    assert_eq!(eur.total, Amount::from(500));
+    assert_eq!(balances.default_unit(), &CurrencyUnit::Eur);
+    assert_eq!(balances.default_balance().total, Amount::from(500));
+}
+
+#[tokio::test]
+async fn wallet_reports_empty_pocket_balance() {
+    let wlt = wallet(wallet_ctx()).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Eur,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, balance_test_slot(100, 50, vec![])),
+            (CurrencyUnit::Eur, balance_test_slot(0, 0, vec![])),
+        ]),
+    );
+
+    let balances = wlt.read().await.balance().await.unwrap();
+    assert_eq!(balances.by_unit().len(), 2);
+
+    let sat = &balances.by_unit()[&CurrencyUnit::Sat];
+    assert_eq!(sat.debit, Amount::from(100));
+    assert_eq!(sat.credit, Amount::from(50));
+    assert_eq!(sat.total, Amount::from(150));
+
+    let eur = &balances.by_unit()[&CurrencyUnit::Eur];
+    assert_eq!(eur.debit, Amount::ZERO);
+    assert_eq!(eur.credit, Amount::ZERO);
+    assert_eq!(eur.total, Amount::ZERO);
+    assert_eq!(balances.default_unit(), &CurrencyUnit::Eur);
+    assert_eq!(balances.default_balance().total, Amount::ZERO);
+}
+
+#[tokio::test]
+async fn wallet_balances_include_only_their_own_journal() {
+    let future_expiry = time::OffsetDateTime::now_utc().unix_timestamp() as u64 + 86400;
+    let (sat_info, sat_entry) = balance_test_journal_entry(CurrencyUnit::Sat, [3; 32], 8, None);
+    let (eur_info, eur_entry) =
+        balance_test_journal_entry(CurrencyUnit::Eur, [4; 32], 16, Some(future_expiry));
+    let wlt = wallet(wallet_ctx()).await;
+    {
+        let mut w = wlt.write().await;
+        w.mint_keyset_infos = HashMap::from([(sat_info.id, sat_info), (eur_info.id, eur_info)]);
+        w.pockets = Pockets::new(
+            CurrencyUnit::Sat,
+            PocketSlots::from([
+                (
+                    CurrencyUnit::Sat,
+                    balance_test_slot(100, 50, vec![sat_entry]),
+                ),
+                (
+                    CurrencyUnit::Eur,
+                    balance_test_slot(200, 300, vec![eur_entry]),
+                ),
+            ]),
+        );
+    }
+
+    let balances = wlt.read().await.balance().await.unwrap();
+    assert_eq!(balances.by_unit().len(), 2);
+
+    let sat = &balances.by_unit()[&CurrencyUnit::Sat];
+    assert_eq!(sat.debit, Amount::from(108));
+    assert_eq!(sat.credit, Amount::from(50));
+    assert_eq!(sat.total, Amount::from(158));
+
+    let eur = &balances.by_unit()[&CurrencyUnit::Eur];
+    assert_eq!(eur.debit, Amount::from(200));
+    assert_eq!(eur.credit, Amount::from(316));
+    assert_eq!(eur.total, Amount::from(516));
 }
 
 #[tokio::test]

@@ -7,6 +7,7 @@ use bcr_common::{
 use bcr_wallet_core::types::{Transaction, TransactionFees, WalletBeta};
 use bitcoin::secp256k1;
 use nostr::{event::EventId, types::RelayUrl};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
@@ -39,6 +40,41 @@ pub struct WalletBalance {
     pub debit: cashu::Amount,
     pub credit: cashu::Amount,
     pub total: cashu::Amount,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WalletBalances {
+    default_unit: CurrencyUnit,
+    by_unit: BTreeMap<CurrencyUnit, WalletBalance>,
+}
+
+impl WalletBalances {
+    pub(crate) fn new(
+        default_unit: CurrencyUnit,
+        by_unit: BTreeMap<CurrencyUnit, WalletBalance>,
+    ) -> Self {
+        assert!(
+            by_unit.contains_key(&default_unit),
+            "default unit not in the map"
+        );
+
+        Self {
+            default_unit,
+            by_unit,
+        }
+    }
+
+    pub fn default_unit(&self) -> &CurrencyUnit {
+        &self.default_unit
+    }
+
+    pub fn default_balance(&self) -> &WalletBalance {
+        &self.by_unit[&self.default_unit]
+    }
+
+    pub fn by_unit(&self) -> &BTreeMap<CurrencyUnit, WalletBalance> {
+        &self.by_unit
+    }
 }
 
 #[derive(Debug, Clone)]
