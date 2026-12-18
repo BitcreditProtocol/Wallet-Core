@@ -1412,11 +1412,8 @@ impl UnitPocketApi for Pocket {
         summary.expiry = expiry;
         summary.fees = TransactionFees {
             network: cashu::Amount::from(network_fee),
-            melt: cashu::Amount::from(melt_fee.checked_add(credit_fee).ok_or_else(|| {
-                Error::MintingError(format!(
-                    "melt fee {melt_fee} plus credit fee {credit_fee} overflows"
-                ))
-            })?),
+            // the target already held `melt_fee + credit_fee`, so this cannot overflow
+            melt: cashu::Amount::from(melt_fee + credit_fee),
             swap: send_summary.fees.swap,
         };
         let melt_ref = MeltReference {
@@ -4609,6 +4606,24 @@ mod tests {
         let (ys, amount) = melt_quote_inputs_and_amount(&body).unwrap();
         assert_eq!((ys.len(), amount), (3, 100));
         assert_eq!(melt_quote_inputs_and_amount(&legacy).unwrap(), (ys, amount));
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_settles_on_an_exact_input_plan() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = credit_infos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8u64)]);
+        let ys: Vec<cashu::PublicKey> = proofs.iter().map(|p| p.y().unwrap()).collect();
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(7, 125, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        assert_eq!(fee, 1);
+        let SendPlan::Ready { proofs } = send_ref.plan else {
+            panic!("the 8 proof pays 7 plus the fee exactly");
+        };
+        assert_eq!(proofs, ys);
     }
 
     #[tokio::test]

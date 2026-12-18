@@ -1253,6 +1253,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn post_melt_quote_onchain_accepts_only_the_asked_credit_fee() {
+        let mint_keys = secp256k1::Keypair::new_global(&mut secp256k1::rand::thread_rng());
+        let attestation = crate::pocket::test_utils::tests::mock_attestation();
+        let address = bitcoin::Address::from_str("tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0")
+            .expect("valid address");
+        let (_, keyset) = bcr_common::core_tests::generate_random_ecash_keyset();
+        for (quoted, asked, accepted) in [(3, 3, true), (3, 0, false)] {
+            let mut server = mockito::Server::new_async().await;
+            let mock = server
+                .mock("POST", mockito::Matcher::Any)
+                .with_header("content-type", "application/json")
+                .with_body_from_request(move |request| {
+                    let request: wire_melt::MeltQuoteOnchainRequest =
+                        serde_json::from_slice(request.body().unwrap()).unwrap();
+                    let body = wire_melt::MeltQuoteOnchainResponseBody {
+                        quote: uuid::Uuid::new_v4(),
+                        inputs: request.inputs,
+                        address: request.address,
+                        amount: request.amount,
+                        network_fee: request.network_fee,
+                        melt_fee: bitcoin::Amount::from_sat(1),
+                        credit_fee: bitcoin::Amount::from_sat(quoted),
+                        expiry: u64::MAX / 2,
+                        wallet_key: request.wallet_key,
+                    };
+                    let (content, commitment) =
+                        bcr_common::core::signature::serialize_n_schnorr_sign_borsh_msg(
+                            &body, &mint_keys,
+                        )
+                        .unwrap();
+                    serde_json::to_vec(&wire_melt::MeltQuoteOnchainResponse {
+                        content,
+                        commitment,
+                    })
+                    .unwrap()
+                })
+                .expect(1)
+                .create_async()
+                .await;
+            let client = HttpClientExt::new(
+                url::Url::parse(&server.url()).unwrap(),
+                MintTimeouts::default(),
+            );
+            let inputs = bcr_common::core_tests::generate_random_ecash_proofs(
+                &keyset,
+                &[cashu::Amount::from(8u64)],
+            )
+            .into_iter()
+            .map(cashu::Proof::from)
+            .collect();
+            let result = client
+                .post_melt_quote_onchain(
+                    inputs,
+                    bitcoin::Amount::from_sat(100),
+                    bitcoin::Amount::from_sat(10),
+                    bitcoin::Amount::from_sat(1),
+                    bitcoin::Amount::from_sat(asked),
+                    address.clone(),
+                    mint_keys.public_key(),
+                    attestation.clone(),
+                )
+                .await;
+            mock.assert_async().await;
+            assert_eq!(result.is_ok(), accepted);
+        }
+    }
+
+    #[tokio::test]
     async fn unanswered_protest_times_out_as_unavailable() {
         let result = bounded_protest::<()>(Duration::from_millis(1), std::future::pending()).await;
         assert!(
