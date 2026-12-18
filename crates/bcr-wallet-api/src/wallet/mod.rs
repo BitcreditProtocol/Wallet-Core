@@ -12,11 +12,11 @@ use crate::{
     external::mint::ClientFactory,
     pocket::{RestoreSummary, add_amounts, unit::UnitPocketApi},
     types::PaymentSummary,
-    wallet::pockets::{PocketFactory, Pockets},
     wallet::{
         api::WalletApi,
+        pockets::{PocketFactory, PocketSlot, Pockets},
         types::{
-            PayReference, SwapConfig, SyncReport, SyncedItem, WalletBalance,
+            PayReference, SwapConfig, SyncReport, SyncedItem, WalletBalance, WalletBalances,
             WalletDetailedBalanceEntry, WalletPaymentType,
         },
         util::tx_can_be_refreshed,
@@ -64,7 +64,7 @@ use nostr::{
     types::RelayUrl,
 };
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -1331,32 +1331,61 @@ impl Wallet {
         self.pockets.default_unit().clone()
     }
 
-    pub async fn balance(&self) -> Result<WalletBalance> {
+    pub async fn balance(&self) -> Result<WalletBalances> {
         let swapped_in = self.swapped_in.lock().unwrap().clone();
-        let journal = self.pockets.default_slot().journal.load().await?;
-        let journaled: Vec<_> = journal
-            .iter()
-            .filter(|(y, e)| {
-                !swapped_in.contains(*y)
-                    && matches!(
-                        e.state,
-                        MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
-                    )
-            })
-            .map(|(_, e)| e)
-            .collect();
-        match self.balance_with(&journaled, &self.mint_keyset_infos).await {
-            Ok(balance) => Ok(balance),
+        let mut journaled = BTreeMap::new();
+
+        for (unit, slot) in self.pockets.iter() {
+            let entries = slot
+                .journal
+                .load()
+                .await?
+                .into_iter()
+                .filter(|(y, e)| {
+                    !swapped_in.contains(y)
+                        && matches!(
+                            e.state,
+                            MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
+                        )
+                })
+                .map(|(_, e)| e)
+                .collect::<Vec<_>>();
+            journaled.insert(unit.clone(), entries);
+        }
+
+        match self
+            .balances_with(&journaled, &self.mint_keyset_infos)
+            .await
+        {
+            Ok(balances) => Ok(balances),
             Err(_) => {
                 let keysets_info = self.get_wallet_mint_keyset_infos().await?;
-                self.balance_with(&journaled, &keysets_info).await
+                self.balances_with(&journaled, &keysets_info).await
             }
         }
     }
 
+    async fn balances_with(
+        &self,
+        journaled: &BTreeMap<CurrencyUnit, Vec<MigrationJournalEntry>>,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+    ) -> Result<WalletBalances> {
+        let mut by_unit = BTreeMap::new();
+
+        for (unit, slot) in self.pockets.iter() {
+            let balance = self
+                .balance_with(slot, &journaled[unit], keysets_info)
+                .await?;
+            by_unit.insert(unit.clone(), balance);
+        }
+
+        Ok(WalletBalances::new(self.unit(), by_unit))
+    }
+
     async fn balance_with(
         &self,
-        journaled: &[&MigrationJournalEntry],
+        slot: &PocketSlot,
+        journaled: &[MigrationJournalEntry],
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
     ) -> Result<WalletBalance> {
         let known = |proof: &Proof| keysets_info.contains_key(&proof.keyset_id.into());
@@ -1370,12 +1399,7 @@ impl Wallet {
             })
             .collect();
         let journaled = crate::pocket::balance_of(proofs.iter().copied(), keysets_info)?;
-        let balance = self
-            .pockets
-            .default_slot()
-            .pocket
-            .balance(keysets_info)
-            .await?;
+        let balance = slot.pocket.balance(keysets_info).await?;
         let debit = add_amounts(balance.debit, journaled.debit)?;
         let credit = add_amounts(balance.credit, journaled.credit)?;
         Ok(WalletBalance {
