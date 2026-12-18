@@ -1275,6 +1275,7 @@ impl UnitPocketApi for Pocket {
         };
 
         let mut summary = MeltSummary::new();
+        summary.unit = self.unit.clone();
         summary.amount = Amount::from(amount);
         summary.expiry = expiry;
         summary.fees = TransactionFees {
@@ -1754,10 +1755,18 @@ mod tests {
     };
 
     fn pocket(pdb: Arc<dyn PocketRepository>, mdb: Arc<dyn MintMeltRepository>) -> super::Pocket {
-        let unit = CurrencyUnit::Sat;
+        pocket_with_unit(CurrencyUnit::Sat, pdb, mdb)
+    }
+
+    fn pocket_with_unit(
+        unit: CurrencyUnit,
+        pdb: Arc<dyn PocketRepository>,
+        mdb: Arc<dyn MintMeltRepository>,
+    ) -> super::Pocket {
         let seed = bip39::Mnemonic::generate(bip39::WordCount::Words12)
             .unwrap()
             .to_seed("");
+
         super::Pocket::new(unit, pdb, mdb, seed, Arc::new(test_beta_provider()))
     }
 
@@ -4650,8 +4659,18 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_onchain_melt_ready_success() {
+        for unit in [CurrencyUnit::Sat, CurrencyUnit::Eur] {
+            assert_prepare_onchain_melt_ready_success(unit).await;
+        }
+    }
+
+    async fn assert_prepare_onchain_melt_ready_success(unit: CurrencyUnit) {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
-        let k_infos = test_kinfos(info);
+        let mut k_infos = test_kinfos(info);
+
+        for info in k_infos.values_mut() {
+            info.unit = ecash::CurrencyUnit::new(&unit.to_string()).unwrap();
+        }
 
         let amount = 24;
         let network_fee = 3;
@@ -4710,7 +4729,7 @@ mod tests {
             .times(1)
             .returning(|_| Ok(()));
 
-        let pocket = pocket(Arc::new(pdb), Arc::new(mdb));
+        let pocket = pocket_with_unit(unit, Arc::new(pdb), Arc::new(mdb));
 
         let summary = pocket
             .prepare_onchain_melt(
@@ -4730,6 +4749,7 @@ mod tests {
         assert_eq!(summary.fees.network, Amount::from(network_fee));
         assert_eq!(summary.fees.melt, Amount::from(melt_fee));
         assert_eq!(summary.fees.swap, Amount::ZERO);
+        assert_eq!(summary.unit, pocket.unit);
 
         let current_melt = pocket.current_melt.lock().unwrap();
         let melt_ref = current_melt.as_ref().unwrap();

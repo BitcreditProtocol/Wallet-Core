@@ -12,7 +12,7 @@ use crate::{
     external::mint::ClientFactory,
     pocket::{RestoreSummary, add_amounts, unit::UnitPocketApi},
     types::PaymentSummary,
-    wallet::pockets::Pockets,
+    wallet::pockets::{PocketFactory, Pockets},
     wallet::{
         api::WalletApi,
         types::{
@@ -117,6 +117,7 @@ pub struct Wallet {
     contact_repo: Arc<dyn ContactStoreApi>,
     payment_request_repo: Arc<dyn PaymentRequestStoreApi>,
     pockets: Pockets,
+    pocket_factory: Arc<PocketFactory>,
     swapped_in: std::sync::Mutex<HashSet<cashu::PublicKey>>,
     name: String,
     id: String,
@@ -160,6 +161,7 @@ impl Wallet {
         contact_repo: Arc<dyn ContactStoreApi>,
         payment_request_repo: Arc<dyn PaymentRequestStoreApi>,
         pockets: Pockets,
+        pocket_factory: Arc<PocketFactory>,
         name: String,
         id: String,
         pub_key: secp256k1::PublicKey,
@@ -184,6 +186,7 @@ impl Wallet {
                 contact_repo,
                 payment_request_repo,
                 pockets,
+                pocket_factory,
                 swapped_in: std::sync::Mutex::new(HashSet::new()),
                 name,
                 id,

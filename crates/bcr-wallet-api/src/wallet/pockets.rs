@@ -21,6 +21,10 @@ pub struct PocketSlot {
 /// A wallet's pockets by unit.
 pub type PocketSlots = BTreeMap<CurrencyUnit, PocketSlot>;
 
+/// Open the repositories and construct a pocket for a currency unit
+pub type PocketFactory =
+    dyn Fn(&CurrencyUnit, Arc<dyn BetaProvider>) -> Result<PocketSlot> + Send + Sync;
+
 /// The pockets of a wallet, one per currency unit, one of which serves calls that name no unit.
 pub struct Pockets {
     default: CurrencyUnit,
@@ -62,23 +66,34 @@ impl Pockets {
             .expect("Pockets::new inserts the default slot")
     }
 
-    /// The same pockets, swapping through `beta` (e.g. after a migration to a substitute mint).
-    pub fn with_beta_provider(&self, beta: Arc<dyn BetaProvider>) -> Self {
-        let slots = self
-            .slots
-            .iter()
-            .map(|(unit, slot)| {
-                let slot = PocketSlot {
-                    pocket: slot.pocket.with_beta_provider(beta.clone()),
-                    journal: slot.journal.clone(),
-                };
-                (unit.clone(), slot)
-            })
-            .collect();
-        Self {
-            default: self.default.clone(),
-            slots,
+    /// Rebuilds the selected pockets with a new beta provider, reusing existing
+    /// repositories and opening a pocket only when its unit is not already held
+    pub fn rebuild_with_beta_provider(
+        &self,
+        units: impl IntoIterator<Item = CurrencyUnit>,
+        beta: Arc<dyn BetaProvider>,
+        factory: &PocketFactory,
+    ) -> Result<Self> {
+        let mut slots = PocketSlots::new();
+
+        for unit in units {
+            let slot = if let Some(existing) = self.slots.get(&unit) {
+                PocketSlot {
+                    pocket: existing.pocket.with_beta_provider(beta.clone()),
+                    journal: existing.journal.clone(),
+                }
+            } else {
+                factory(&unit, beta.clone())?
+            };
+
+            slots.insert(unit, slot);
         }
+
+        Ok(Self::new(self.default.clone(), slots))
+    }
+
+    pub fn units(&self) -> impl Iterator<Item = &CurrencyUnit> {
+        self.slots.keys()
     }
 }
 
@@ -128,5 +143,47 @@ mod tests {
             CurrencyUnit::Eur,
             BTreeMap::from([(CurrencyUnit::Sat, slot())]),
         );
+    }
+
+    #[test]
+    fn rebuild_reuses_existing_slot_and_opens_missing_unit() {
+        use crate::pocket::test_utils::tests::test_beta_provider;
+
+        let mut sat_pocket = MockUnitPocket::new();
+        sat_pocket
+            .expect_with_beta_provider()
+            .times(1)
+            .returning(|_| Box::new(MockUnitPocket::new()));
+        let original = Pockets::new(
+            CurrencyUnit::Sat,
+            PocketSlots::from([(
+                CurrencyUnit::Sat,
+                PocketSlot {
+                    pocket: Box::new(sat_pocket),
+                    journal: Arc::new(MockMigrationJournalRepository::new()),
+                },
+            )]),
+        );
+
+        let factory = |unit: &CurrencyUnit, _: Arc<dyn BetaProvider>| {
+            assert_eq!(unit, &CurrencyUnit::Eur);
+            Ok(slot())
+        };
+
+        let rebuilt = original
+            .rebuild_with_beta_provider(
+                [CurrencyUnit::Sat, CurrencyUnit::Eur],
+                Arc::new(test_beta_provider()),
+                &factory,
+            )
+            .unwrap();
+
+        assert_eq!(rebuilt.default_unit(), &CurrencyUnit::Sat);
+        assert_eq!(rebuilt.units().count(), 2);
+        assert!(Arc::ptr_eq(
+            &original.default_slot().journal,
+            &rebuilt.default_slot().journal,
+        ));
+        assert!(rebuilt.get(&CurrencyUnit::Eur).is_ok());
     }
 }
