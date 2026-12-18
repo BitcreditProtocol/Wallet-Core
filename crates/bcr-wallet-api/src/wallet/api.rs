@@ -10,7 +10,7 @@ use crate::{
     wallet::{
         NostrListener, NostrReceiver,
         types::{
-            PayReference, SwapConfig, WalletBalance, WalletInfo, WalletPaymentType,
+            PayReference, SwapConfig, WalletBalances, WalletInfo, WalletPaymentType,
             WalletProtestResult,
         },
         util,
@@ -76,7 +76,7 @@ pub trait WalletApi: SendSync {
         cancel_token: CancellationToken,
         result_callback: PaymentResultCallback,
     ) -> Result<()>;
-    async fn balance(&self) -> Result<WalletBalance>;
+    async fn balance(&self) -> Result<WalletBalances>;
     async fn is_wallet_mint_rabid(&self) -> Result<bool>;
     async fn is_wallet_mint_offline(&self) -> Result<bool>;
     async fn mint_substitute(&self) -> Result<Option<wire_clowder::ConnectedMintResponse>>;
@@ -766,7 +766,7 @@ impl WalletApi for super::Wallet {
         .await
     }
 
-    async fn balance(&self) -> Result<WalletBalance> {
+    async fn balance(&self) -> Result<WalletBalances> {
         Self::balance(self).await
     }
 
