@@ -1225,6 +1225,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn credit_exchange_fee_ppk_is_read_from_the_melt_config() {
+        for (body, expected) in [
+            (r#"{"melt_fee_ppk":5,"credit_exchange_fee_ppk":7}"#, 7),
+            (r#"{"melt_fee_ppk":5}"#, 0),
+        ] {
+            let mut server = mockito::Server::new_async().await;
+            let mock = server
+                .mock("GET", mockito::Matcher::Any)
+                .with_header("content-type", "application/json")
+                .with_body(body)
+                .expect(2)
+                .create_async()
+                .await;
+            let http = HttpClientExt::new(
+                url::Url::parse(&server.url()).unwrap(),
+                MintTimeouts::default(),
+            );
+            let sentinel = SentinelClient::new(http.clone());
+            assert_eq!(http.get_credit_exchange_fee_ppk().await.unwrap(), expected);
+            assert_eq!(
+                sentinel.get_credit_exchange_fee_ppk().await.unwrap(),
+                expected
+            );
+            mock.assert_async().await;
+        }
+    }
+
+    #[tokio::test]
     async fn unanswered_protest_times_out_as_unavailable() {
         let result = bounded_protest::<()>(Duration::from_millis(1), std::future::pending()).await;
         assert!(
