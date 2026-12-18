@@ -13,6 +13,7 @@ use bcr_common::{
     },
     core::{
         htlc,
+        maturity::{credit_fee, credit_total, is_matured},
         swap::wallet::{PaymentPlan, prepare_payment},
     },
     ecash::{self, KeySet, KeySetInfo},
@@ -70,6 +71,7 @@ pub trait UnitPocketApi: super::PocketApi {
         amount: u64,
         network_fee: u64,
         melt_fee: u64,
+        credit_fee_ppk: u64,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
         swap_config: SwapConfig,
@@ -150,6 +152,25 @@ pub struct CheckPendingMintResult {
     pub amount: cashu::Amount,
     pub fee: cashu::Amount,
     pub ys: Vec<cashu::PublicKey>,
+}
+
+const MAX_CREDIT_FEE_ROUNDS: usize = 4;
+
+/// The inputs and the amount a stored melt quote committed to. Reads only the fields up to
+/// `amount`, so a commitment stored before `credit_fee` joined the body stays readable.
+fn melt_quote_inputs_and_amount(body_content: &str) -> Result<(Vec<cashu::PublicKey>, u64)> {
+    use bitcoin::base64::{Engine, engine::general_purpose::STANDARD};
+    use borsh::BorshDeserialize;
+    let bytes = STANDARD
+        .decode(body_content)
+        .map_err(bcr_common::core::signature::BorshMsgSignatureError::from)?;
+    let mut reader = bytes.as_slice();
+    String::deserialize_reader(&mut reader)?; // quote
+    let inputs = wire_attestation::AttestedFingerprints::deserialize_reader(&mut reader)?;
+    String::deserialize_reader(&mut reader)?; // address
+    let amount = u64::deserialize_reader(&mut reader)?;
+    let ys = inputs.inputs.iter().map(|fp| fp.y.into()).collect();
+    Ok((ys, amount))
 }
 
 struct MeltReference {
@@ -565,7 +586,29 @@ impl Pocket {
         target_amount: Amount,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
     ) -> Result<(SendSummary, SendReference)> {
-        let unspent_proofs = self.pdb.list_unspent().await?;
+        self.compute_send_costs_from(target_amount, keysets_info, false)
+            .await
+    }
+
+    /// With `debit_only`, plans the payment from proofs of matured keysets alone.
+    async fn compute_send_costs_from(
+        &self,
+        target_amount: Amount,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+        debit_only: bool,
+    ) -> Result<(SendSummary, SendReference)> {
+        let mut unspent_proofs = self.pdb.list_unspent().await?;
+        if debit_only {
+            let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
+            unspent_proofs.retain(|_, proof| {
+                is_matured(
+                    keysets_info
+                        .get(&proof.keyset_id.into())
+                        .and_then(|info| info.final_expiry),
+                    now,
+                )
+            });
+        }
         let mut proofs: Vec<(&cdk01::PublicKey, &Proof)> = unspent_proofs.iter().collect();
         // sort by amount as required by `prepare_payment`, ties spend the earliest expiring keyset first
         proofs.sort_by_key(|(y, proof)| {
@@ -638,6 +681,90 @@ impl Pocket {
         };
 
         Ok((pocket_summary, send_ref))
+    }
+
+    async fn credit_in_plan(
+        &self,
+        plan: &SendPlan,
+        target: Amount,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+    ) -> Result<u64> {
+        let by_keyset: Vec<(cashu::Id, Amount)> = match plan {
+            SendPlan::Ready { proofs } => self
+                .pdb
+                .load_proofs(proofs)
+                .await?
+                .into_values()
+                .map(|p| (p.keyset_id, p.amount))
+                .collect(),
+            SendPlan::NeedSwap { inputs, .. } => {
+                let proofs: Vec<Proof> =
+                    self.pdb.load_proofs(inputs).await?.into_values().collect();
+                let kinfos: HashMap<cashu::Id, KeySetInfo> = keysets_info
+                    .iter()
+                    .map(|(id, info)| ((*id).into(), info.clone()))
+                    .collect();
+                let swap_plan: BTreeMap<_, _> =
+                    prepare_swap(&proofs, &kinfos)?.into_iter().collect();
+                let mut remaining = target;
+                let mut paid = Vec::with_capacity(swap_plan.len());
+                for (kid, amount) in swap_plan {
+                    paid.push((kid, take_payment_target(amount, &mut remaining)?));
+                }
+                paid
+            }
+        };
+        let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
+        credit_total(
+            by_keyset.into_iter().map(|(kid, amount)| {
+                let final_expiry = keysets_info
+                    .get(&kid.into())
+                    .and_then(|info| info.final_expiry);
+                (final_expiry, u64::from(amount))
+            }),
+            now,
+        )
+        .ok_or_else(|| Error::MintingError(String::from("credit amount overflows")))
+    }
+
+    async fn compute_melt_costs(
+        &self,
+        base_amount: u64,
+        credit_fee_ppk: u64,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+    ) -> Result<(SendSummary, SendReference, u64)> {
+        // credit pays the exchange fee, debit does not: spend debit first and touch credit only
+        // when the debit balance cannot cover the melt
+        if credit_fee_ppk > 0
+            && let Ok((summary, send_ref)) = self
+                .compute_send_costs_from(Amount::from(base_amount), keysets_info, true)
+                .await
+        {
+            return Ok((summary, send_ref, 0));
+        }
+        let mut fee = 0u64;
+        for _ in 0..MAX_CREDIT_FEE_ROUNDS {
+            let target = base_amount
+                .checked_add(fee)
+                .map(Amount::from)
+                .ok_or_else(|| Error::MintingError(String::from("melt amount overflows")))?;
+            let (summary, send_ref) = self.compute_send_costs(target, keysets_info).await?;
+            if credit_fee_ppk == 0 {
+                return Ok((summary, send_ref, 0));
+            }
+            let credit = self
+                .credit_in_plan(&send_ref.plan, target, keysets_info)
+                .await?;
+            let needed = credit_fee(credit, credit_fee_ppk)
+                .ok_or_else(|| Error::MintingError(String::from("credit fee overflows")))?;
+            if needed == fee {
+                return Ok((summary, send_ref, fee));
+            }
+            fee = needed;
+        }
+        Err(Error::MintingError(String::from(
+            "credit exchange fee does not settle",
+        )))
     }
 
     /// Constructs the proofs of `premint` from exactly one signature per blinded message.
@@ -1196,6 +1323,7 @@ impl UnitPocketApi for Pocket {
         amount: u64,
         network_fee: u64,
         melt_fee: u64,
+        credit_fee_ppk: u64,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
         swap_config: SwapConfig,
@@ -1213,8 +1341,8 @@ impl UnitPocketApi for Pocket {
                     "melt amount {amount} plus fees {network_fee} and {melt_fee} overflows"
                 ))
             })?;
-        let (send_summary, send_ref) = self
-            .compute_send_costs(Amount::from(full_amount), keysets_info)
+        let (send_summary, send_ref, credit_fee) = self
+            .compute_melt_costs(full_amount, credit_fee_ppk, keysets_info)
             .await?;
 
         let (sending_proofs, reservation) = send_proofs(
@@ -1240,6 +1368,7 @@ impl UnitPocketApi for Pocket {
                     bitcoin::Amount::from_sat(amount),
                     bitcoin::Amount::from_sat(network_fee),
                     bitcoin::Amount::from_sat(melt_fee),
+                    bitcoin::Amount::from_sat(credit_fee),
                     parsed_address,
                     swap_config.alpha_pk,
                     attestation,
@@ -1279,7 +1408,8 @@ impl UnitPocketApi for Pocket {
         summary.expiry = expiry;
         summary.fees = TransactionFees {
             network: cashu::Amount::from(network_fee),
-            melt: cashu::Amount::from(melt_fee),
+            // the target already held `melt_fee + credit_fee`, so this cannot overflow
+            melt: cashu::Amount::from(melt_fee + credit_fee),
             swap: send_summary.fees.swap,
         };
         let melt_ref = MeltReference {
@@ -1308,10 +1438,7 @@ impl UnitPocketApi for Pocket {
         }
 
         let record = self.mdb.load_melt_commitment(melt_ref.quote_id).await?;
-        let body: wire_melt::MeltQuoteOnchainResponseBody =
-            bcr_common::core::signature::deserialize_borsh_msg(&record.body_content)?;
-        let input_ys: Vec<cashu::PublicKey> =
-            body.inputs.inputs.iter().map(|fp| fp.y.into()).collect();
+        let (input_ys, _) = melt_quote_inputs_and_amount(&record.body_content)?;
         let sending_proofs = self.pdb.load_proofs(&input_ys).await?;
 
         let inputs: Vec<cdk00::Proof> = sending_proofs.values().cloned().collect();
@@ -1575,9 +1702,7 @@ impl UnitPocketApi for Pocket {
             secp256k1::Keypair::from_secret_key(secp256k1::SECP256K1, &record.ephemeral_secret);
         let wallet_signature = super::sign_content_b64(&record.body_content, &ephemeral_keypair)?;
 
-        let body: wire_melt::MeltQuoteOnchainResponseBody =
-            bcr_common::core::signature::deserialize_borsh_msg(&record.body_content)?;
-        let ys: Vec<cashu::PublicKey> = body.inputs.inputs.iter().map(|fp| fp.y.into()).collect();
+        let (ys, amount) = melt_quote_inputs_and_amount(&record.body_content)?;
         let inputs = self.pdb.load_proofs(&ys).await.ok().map(|inputs| {
             crate::wallet::util::remove_dleq_from_proofs(inputs.into_values().collect())
                 .into_iter()
@@ -1612,7 +1737,7 @@ impl UnitPocketApi for Pocket {
                 Ok(MeltProtestResult {
                     base: ProtestResult {
                         status: wire_common::ProtestStatus::Resolved,
-                        result: Some((cashu::Amount::from(body.amount.to_sat()), ys)),
+                        result: Some((cashu::Amount::from(amount), ys)),
                     },
                     txid: Some(txid),
                 })
@@ -3102,6 +3227,7 @@ mod tests {
             amount: bitcoin::Amount::from_sat(100),
             network_fee: bitcoin::Amount::from_sat(10),
             melt_fee: bitcoin::Amount::from_sat(1),
+            credit_fee: bitcoin::Amount::ZERO,
             expiry: 999999,
             wallet_key: *wallet_key,
         };
@@ -3165,6 +3291,7 @@ mod tests {
             amount: bitcoin::Amount::from_sat(amount),
             network_fee: bitcoin::Amount::from_sat(3),
             melt_fee: bitcoin::Amount::from_sat(1),
+            credit_fee: bitcoin::Amount::ZERO,
             expiry: 999999,
             wallet_key: *wallet_key,
         };
@@ -3215,7 +3342,7 @@ mod tests {
         connector
             .expect_post_melt_quote_onchain()
             .times(1)
-            .returning(move |inputs, amount, _, _, _, _, _| {
+            .returning(move |inputs, amount, _, _, _, _, _, _| {
                 let fingerprints = inputs
                     .into_iter()
                     .map(|p| bcr_common::wire::keys::ProofFingerprint::try_from(p).unwrap())
@@ -3243,6 +3370,7 @@ mod tests {
                 24,
                 3,
                 1,
+                0,
                 k_infos,
                 Arc::new(connector),
                 test_swap_config(),
@@ -4285,6 +4413,225 @@ mod tests {
         }
     }
 
+    fn credit_infos(info: bcr_common::ecash::MintKeySetInfo) -> HashMap<ecash::Id, KeySetInfo> {
+        let mut k_infos = test_kinfos(info);
+        k_infos
+            .values_mut()
+            .for_each(|info| info.final_expiry = Some(u64::MAX));
+        k_infos
+    }
+
+    async fn stored_pocket(proofs: Vec<cdk00::Proof>) -> super::Pocket {
+        let pdb = in_memory_pdb();
+        for proof in proofs {
+            pdb.store_new(proof).await.unwrap();
+        }
+        pocket(pdb, Arc::new(MockMintMeltRepository::new()))
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_without_rate_never_prices_credit() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = credit_infos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(128u64)]);
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(104, 0, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        assert_eq!(fee, 0);
+        assert_eq!(send_ref.target_amount, Amount::from(104u64));
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_debit_only_has_no_credit_fee() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = test_kinfos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(128u64)]);
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(104, 100, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        assert_eq!(fee, 0);
+        assert_eq!(send_ref.target_amount, Amount::from(104u64));
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_credit_only_settles_on_rounded_up_fee() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = credit_infos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(128u64)]);
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(104, 100, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        assert_eq!(fee, 12);
+        assert_eq!(send_ref.target_amount, Amount::from(116u64));
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_credit_balance_short_by_the_fee_is_insufficient() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = credit_infos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(
+            &keyset,
+            &[
+                Amount::from(64u64),
+                Amount::from(32u64),
+                Amount::from(16u64),
+                Amount::from(2u64),
+                Amount::from(1u64),
+            ],
+        );
+        let pocket = stored_pocket(proofs).await;
+        let result = pocket.compute_melt_costs(104, 100, &k_infos).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_prices_only_the_credit_share_of_a_mixed_payment() {
+        let (credit, credit_keyset) = core_tests::generate_random_ecash_keyset();
+        let (debit, debit_keyset) = core_tests::generate_random_ecash_keyset();
+        let mut k_infos = credit_infos(credit);
+        k_infos.extend(test_kinfos(debit));
+        let mut proofs =
+            core_tests::generate_random_ecash_proofs(&credit_keyset, &[Amount::from(16u64)]);
+        proofs.extend(core_tests::generate_random_ecash_proofs(
+            &debit_keyset,
+            &[Amount::from(16u64)],
+        ));
+        let credit_id: cashu::Id = credit_keyset.id.into();
+        let debit_id: cashu::Id = debit_keyset.id.into();
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(20, 100, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        let credit_first = credit_id < debit_id;
+        let credit_share = if credit_first {
+            16u64.min(send_ref.target_amount.into())
+        } else {
+            u64::from(send_ref.target_amount).saturating_sub(16)
+        };
+        assert_eq!(fee, credit_share.div_ceil(10));
+        assert_eq!(u64::from(send_ref.target_amount), 20 + fee);
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_spends_debit_before_credit() {
+        let (credit, credit_keyset) = core_tests::generate_random_ecash_keyset();
+        let (debit, debit_keyset) = core_tests::generate_random_ecash_keyset();
+        let mut k_infos = credit_infos(credit);
+        k_infos.extend(test_kinfos(debit));
+        let credit_proofs =
+            core_tests::generate_random_ecash_proofs(&credit_keyset, &[Amount::from(8u64)]);
+        let debit_proofs =
+            core_tests::generate_random_ecash_proofs(&debit_keyset, &[Amount::from(32u64)]);
+        let debit_ys: Vec<cashu::PublicKey> = debit_proofs.iter().map(|p| p.y().unwrap()).collect();
+        let mut proofs = credit_proofs;
+        proofs.extend(debit_proofs);
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(20, 100, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        assert_eq!(fee, 0);
+        assert_eq!(send_ref.target_amount, Amount::from(20u64));
+        let SendPlan::NeedSwap { inputs, .. } = send_ref.plan else {
+            panic!("a 32 debit proof swaps for a 20 payment");
+        };
+        assert_eq!(inputs, debit_ys);
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_without_rate_keeps_earliest_expiring_first() {
+        let (credit, credit_keyset) = core_tests::generate_random_ecash_keyset();
+        let (debit, debit_keyset) = core_tests::generate_random_ecash_keyset();
+        let mut k_infos = credit_infos(credit);
+        // expires before the debit keyset's `None`, which is what the tie on amount falls to
+        k_infos
+            .values_mut()
+            .for_each(|info| info.final_expiry = Some(u64::MAX - 1));
+        k_infos.extend(test_kinfos(debit));
+        let credit_proofs =
+            core_tests::generate_random_ecash_proofs(&credit_keyset, &[Amount::from(32u64)]);
+        let credit_ys: Vec<cashu::PublicKey> =
+            credit_proofs.iter().map(|p| p.y().unwrap()).collect();
+        let mut proofs = credit_proofs;
+        proofs.extend(core_tests::generate_random_ecash_proofs(
+            &debit_keyset,
+            &[Amount::from(32u64)],
+        ));
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, _) = pocket
+            .compute_melt_costs(20, 0, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        let SendPlan::NeedSwap { inputs, .. } = send_ref.plan else {
+            panic!("a 32 proof swaps for a 20 payment");
+        };
+        assert_eq!(inputs, credit_ys);
+    }
+
+    #[test]
+    fn melt_quote_inputs_and_amount_read_a_body_stored_before_credit_fee() {
+        use bitcoin::base64::{Engine, engine::general_purpose::STANDARD};
+        let quote_id = Uuid::new_v4();
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let fingerprints = core_tests::generate_random_ecash_proofs(
+            &keyset,
+            &[Amount::from(1u64), Amount::from(2u64), Amount::from(4u64)],
+        )
+        .into_iter()
+        .map(|p| bcr_common::wire::keys::ProofFingerprint::try_from(p).unwrap())
+        .collect();
+        let body = mock_melt_commitment_body_with_inputs(quote_id, 100, fingerprints);
+        let bytes = STANDARD.decode(&body).unwrap();
+        // `credit_fee` is the 8 bytes before `expiry` (8) and the hex `wallet_key` (4 + 66)
+        let at = bytes.len() - (8 + 4 + 66) - 8;
+        let legacy: Vec<u8> = [&bytes[..at], &bytes[at + 8..]].concat();
+        let legacy = STANDARD.encode(legacy);
+        assert!(
+            bcr_common::core::signature::deserialize_borsh_msg::<
+                wire_melt::MeltQuoteOnchainResponseBody,
+            >(&legacy)
+            .is_err()
+        );
+        let (ys, amount) = melt_quote_inputs_and_amount(&body).unwrap();
+        assert_eq!((ys.len(), amount), (3, 100));
+        assert_eq!(melt_quote_inputs_and_amount(&legacy).unwrap(), (ys, amount));
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_settles_on_an_exact_input_plan() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = credit_infos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8u64)]);
+        let ys: Vec<cashu::PublicKey> = proofs.iter().map(|p| p.y().unwrap()).collect();
+        let pocket = stored_pocket(proofs).await;
+        let (_, send_ref, fee) = pocket
+            .compute_melt_costs(7, 125, &k_infos)
+            .await
+            .expect("compute melt costs works");
+        assert_eq!(fee, 1);
+        let SendPlan::Ready { proofs } = send_ref.plan else {
+            panic!("the 8 proof pays 7 plus the fee exactly");
+        };
+        assert_eq!(proofs, ys);
+    }
+
+    #[tokio::test]
+    async fn compute_melt_costs_rejects_an_overflowing_credit_fee() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = credit_infos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(128u64)]);
+        let pocket = stored_pocket(proofs).await;
+        let result = pocket.compute_melt_costs(104, u64::MAX, &k_infos).await;
+        assert!(matches!(result, Err(Error::MintingError(_))));
+    }
+
     #[tokio::test]
     async fn compute_send_costs_ready() {
         let (info, keyset) = core_tests::generate_random_ecash_keyset();
@@ -4688,12 +5035,12 @@ mod tests {
         connector
             .expect_post_melt_quote_onchain()
             .times(1)
-            .withf(move |_, a, nf, mf, _, _, _| {
+            .withf(move |_, a, nf, mf, _, _, _, _| {
                 *a == bitcoin::Amount::from_sat(amount)
                     && *nf == bitcoin::Amount::from_sat(network_fee)
                     && *mf == bitcoin::Amount::from_sat(melt_fee)
             })
-            .returning(move |_, _, _, _, _, _, __| {
+            .returning(move |_, _, _, _, _, _, _, _| {
                 Ok(MeltQuoteResult {
                     quote_id,
                     expiry,
@@ -4718,6 +5065,7 @@ mod tests {
                 amount,
                 network_fee,
                 melt_fee,
+                0,
                 &k_infos,
                 Arc::new(connector),
                 test_swap_config(),
@@ -4754,6 +5102,7 @@ mod tests {
                 24,
                 2,
                 1,
+                0,
                 &k_infos,
                 Arc::new(connector),
                 test_swap_config(),
