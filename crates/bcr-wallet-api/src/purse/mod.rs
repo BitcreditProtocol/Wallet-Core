@@ -1,5 +1,5 @@
 use crate::events::{EventBus, WalletEventKind};
-use crate::wallet::types::WalletBalance;
+use crate::wallet::types::WalletBalances;
 use crate::{
     error::{Error, Result},
     wallet::{NostrReceiver, api::WalletApi, util::update_optional_field},
@@ -34,18 +34,18 @@ pub struct SwapGuard {
 #[derive(Default)]
 struct Migrating {
     generation: u64,
-    balance: Option<WalletBalance>,
+    balance: Option<WalletBalances>,
 }
 
 impl SwapGuard {
-    fn record(self: &Arc<Self>, balance: WalletBalance) -> RecordedBalance {
+    fn record(self: &Arc<Self>, balance: WalletBalances) -> RecordedBalance {
         let mut migrating = self.migrating.lock().unwrap();
         migrating.generation += 1;
         migrating.balance = Some(balance);
         RecordedBalance(self.clone())
     }
 
-    fn recorded(&self) -> (u64, Option<WalletBalance>) {
+    fn recorded(&self) -> (u64, Option<WalletBalances>) {
         let migrating = self.migrating.lock().unwrap();
         (migrating.generation, migrating.balance.clone())
     }
@@ -205,7 +205,7 @@ impl<Wlt> Purse<Wlt>
 where
     Wlt: WalletApi + 'static,
 {
-    pub async fn wallet_balance(&self, id: &str) -> Option<Result<WalletBalance>> {
+    pub async fn wallet_balance(&self, id: &str) -> Option<Result<WalletBalances>> {
         let guard = self.swap_guard(id);
         loop {
             let (generation, recorded) = guard.recorded();
@@ -575,6 +575,7 @@ where
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeMap;
     use std::str::FromStr;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -585,6 +586,7 @@ pub(crate) mod tests {
     use mockall::predicate::eq;
 
     use super::*;
+    use crate::WalletBalance;
     use crate::wallet::{
         Wallet,
         api::MockWalletApi,
@@ -767,12 +769,18 @@ pub(crate) mod tests {
         }
     }
 
-    fn test_balance() -> WalletBalance {
-        WalletBalance {
-            debit: Amount::from(100),
-            credit: Amount::ZERO,
-            total: Amount::from(100),
-        }
+    fn test_balance() -> WalletBalances {
+        WalletBalances::new(
+            CurrencyUnit::Sat,
+            BTreeMap::from([(
+                CurrencyUnit::Sat,
+                WalletBalance {
+                    debit: Amount::from(100),
+                    credit: Amount::ZERO,
+                    total: Amount::from(100),
+                },
+            )]),
+        )
     }
 
     fn migrated_wallet(id: &'static str) -> MockWalletApi {
@@ -880,7 +888,13 @@ pub(crate) mod tests {
     }
 
     async fn total(wlt: &RwLock<Wallet>) -> Amount {
-        wlt.read().await.balance().await.unwrap().total
+        wlt.read()
+            .await
+            .balance()
+            .await
+            .unwrap()
+            .default_balance()
+            .total
     }
 
     async fn spawn_migration(f: &SwapFixture) -> (ExchangeGate, MigrationTask) {

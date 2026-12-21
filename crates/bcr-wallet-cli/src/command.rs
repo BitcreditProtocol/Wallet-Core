@@ -37,8 +37,9 @@ pub async fn cmd_info(app_state: &AppState) -> Result<(String, Vec<WalletOut>)> 
 
     for id in wallet_ids.iter() {
         let info = app_state.wallet_info(id.clone()).await?;
-        let unit = app_state.wallet_currency_unit(id.clone()).await?.unit;
-        let balance = app_state.wallet_balance(id.clone()).await?;
+        let balances = app_state.wallet_balance(id.clone()).await?;
+        let unit = balances.default_unit().to_string();
+        let balance = balances.default_balance().clone();
         let dev_mode_detailed_balance = app_state
             .wallet_dev_mode_detailed_balance(id.clone())
             .await?;

@@ -95,6 +95,10 @@ impl Pockets {
     pub fn units(&self) -> impl Iterator<Item = &CurrencyUnit> {
         self.slots.keys()
     }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&CurrencyUnit, &PocketSlot)> {
+        self.slots.iter()
+    }
 }
 
 #[cfg(test)]

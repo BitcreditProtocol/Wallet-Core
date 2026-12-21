@@ -4,6 +4,7 @@ pub use crate::events::{WalletEvent, WalletEventKind};
 pub use crate::external::mint::MintTimeouts;
 use crate::external::mint::{ClowderMintConnector, HttpClientExt};
 use crate::wallet::api::WalletApi;
+use crate::wallet::types::WalletBalances;
 pub use crate::wallet::types::{
     SyncReport, WalletBalance, WalletDetailedBalanceEntry, WalletInfo, WalletProtestResult,
 };
@@ -462,7 +463,7 @@ impl AppState {
         })
     }
 
-    pub async fn wallet_balance(&self, wallet_id: String) -> Result<WalletBalance> {
+    pub async fn wallet_balance(&self, wallet_id: String) -> Result<WalletBalances> {
         tracing::debug!("wallet_balance({wallet_id})");
 
         self.get_purse()
@@ -1448,6 +1449,7 @@ impl AppState {
 
 pub fn init_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
@@ -1749,6 +1751,7 @@ mod tests {
                 .await
                 .expect("the balance does not wait for the migration")
                 .unwrap()
+                .default_balance()
                 .total
         };
         assert_eq!(total(app.clone()).await, cashu::Amount::from(100));

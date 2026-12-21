@@ -475,7 +475,9 @@ pub async fn wallet_get_currency_unit(
 #[frb]
 pub async fn wallet_get_balance(req: WalletRequest) -> Result<WalletBalanceResponse, WalletError> {
     let app_state = get_app_state().await;
-    let balance = app_state.wallet_balance(req.wallet_id).await?;
+    let balances = app_state.wallet_balance(req.wallet_id).await?;
+    let balance = balances.default_balance();
+
     Ok(WalletBalanceResponse {
         debit: u64::from(balance.debit),
         credit: u64::from(balance.credit),
