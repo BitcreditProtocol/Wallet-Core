@@ -1081,11 +1081,12 @@ impl AppState {
         wallet_id: String,
     ) -> Result<cashu::Amount> {
         tracing::debug!("wallet_recover_pending_stale_proofs({wallet_id})");
+
         let wallet = self.held_wallet(&wallet_id).await?;
         let wlt = wallet.read().await;
         let recovered = wlt.recover_pending_stale_proofs().await?;
 
-        Ok(recovered)
+        Ok(recovered[&wlt.unit()])
     }
 
     // Refund intermint exchanges whose locktime has passed

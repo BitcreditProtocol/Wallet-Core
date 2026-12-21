@@ -239,6 +239,13 @@ pub(super) fn sat_pockets(
     )
 }
 
+fn maintenance_test_slot(pocket: MockUnitPocket) -> PocketSlot {
+    PocketSlot {
+        pocket: Box::new(pocket),
+        journal: Arc::new(MockMigrationJournalRepository::new()),
+    }
+}
+
 fn balance_test_slot(debit: u64, credit: u64, entries: Vec<MigrationJournalEntry>) -> PocketSlot {
     let mut pocket = MockUnitPocket::new();
     pocket.expect_balance().times(1).returning(move |_| {
@@ -1368,7 +1375,65 @@ async fn test_recover_pending_stale_proofs() {
         .recover_pending_stale_proofs()
         .await
         .unwrap();
-    assert_eq!(recovered, Amount::from(10));
+    let mut expected = BTreeMap::default();
+    expected.insert(CurrencyUnit::default(), Amount::from(10));
+    assert_eq!(recovered, expected);
+}
+
+#[tokio::test]
+async fn recover_pending_stale_proofs_is_unit_aware() {
+    let mut ctx = wallet_ctx();
+    ctx.client
+        .expect_get_mint_keysets()
+        .times(1)
+        .returning(|| Ok(vec![]));
+
+    let (_, _, proofs) = test_keyset_and_proofs(&[Amount::from(8), Amount::from(16)]);
+    let sat_y = proofs[0].y().unwrap();
+    let eur_y = proofs[1].y().unwrap();
+    let sat_tx = Transaction {
+        ys: vec![sat_y],
+        ..reclaimable_tx(Amount::from(8))
+    };
+    let eur_tx = Transaction {
+        unit: CurrencyUnit::Eur,
+        ys: vec![eur_y],
+        ..reclaimable_tx(Amount::from(16))
+    };
+    ctx.tx_repo
+        .expect_list_txs()
+        .times(1)
+        .returning(move || Ok(vec![sat_tx.clone(), eur_tx.clone()]));
+
+    let mut sat = MockUnitPocket::new();
+    sat.expect_recover_pending_stale_proofs()
+        .times(1)
+        .withf(move |ys, _, _, _| ys == [sat_y])
+        .returning(|_, _, _, _| Ok(Amount::from(10)));
+    let mut eur = MockUnitPocket::new();
+    eur.expect_recover_pending_stale_proofs()
+        .times(1)
+        .withf(move |ys, _, _, _| ys == [eur_y])
+        .returning(|_, _, _, _| Ok(Amount::from(20)));
+
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (CurrencyUnit::Eur, maintenance_test_slot(eur)),
+        ]),
+    );
+
+    let recovered = wlt
+        .read()
+        .await
+        .recover_pending_stale_proofs()
+        .await
+        .unwrap();
+    assert_eq!(recovered.len(), 2);
+    assert_eq!(recovered[&CurrencyUnit::Sat], Amount::from(10));
+    assert_eq!(recovered[&CurrencyUnit::Eur], Amount::from(20));
 }
 
 #[tokio::test]
@@ -6480,6 +6545,139 @@ async fn wallet_balances_include_only_their_own_journal() {
 }
 
 #[tokio::test]
+async fn restore_local_proofs_visits_all_pockets() {
+    let mut ctx = wallet_ctx();
+    ctx.client
+        .expect_get_mint_keysets()
+        .times(1)
+        .returning(|| Ok(vec![]));
+    let mut sat = MockUnitPocket::new();
+    sat.expect_restore_local_proofs()
+        .times(1)
+        .returning(|_, _| {
+            Ok(RestoreSummary {
+                restored: 3,
+                rejected: 1,
+            })
+        });
+    let mut eur = MockUnitPocket::new();
+    eur.expect_restore_local_proofs()
+        .times(1)
+        .returning(|_, _| {
+            Ok(RestoreSummary {
+                restored: 5,
+                rejected: 2,
+            })
+        });
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (CurrencyUnit::Eur, maintenance_test_slot(eur)),
+        ]),
+    );
+    let summary = wlt.read().await.restore_local_proofs().await.unwrap();
+    assert_eq!(summary.restored, 8);
+    assert_eq!(summary.rejected, 3);
+}
+
+#[tokio::test]
+async fn maintenance_jobs_visit_all_pockets() {
+    fn pocket(cleaned: usize, refunded: usize) -> MockUnitPocket {
+        let mut pocket = MockUnitPocket::new();
+        pocket
+            .expect_clean_up_spent_proofs()
+            .times(1)
+            .returning(move |_| Ok(cleaned));
+        pocket
+            .expect_refund_expired_exchanges()
+            .times(1)
+            .withf(|tstamp, _| *tstamp == 123)
+            .returning(move |_, _| Ok(refunded));
+        pocket
+    }
+
+    let wlt = wallet(wallet_ctx()).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(pocket(2, 3))),
+            (CurrencyUnit::Eur, maintenance_test_slot(pocket(4, 5))),
+        ]),
+    );
+
+    let w = wlt.read().await;
+    assert_eq!(w.clean_up_spent_proofs().await.unwrap(), 6);
+    assert_eq!(w.refund_expired_exchanges(123).await.unwrap(), 8);
+}
+
+#[tokio::test]
+async fn spent_proof_cleanup_continues_after_pocket_failure() {
+    let mut sat = MockUnitPocket::new();
+    sat.expect_clean_up_spent_proofs()
+        .times(1)
+        .returning(|_| Err(Error::Swap("cleanup failed".to_owned())));
+    let mut eur = MockUnitPocket::new();
+    eur.expect_clean_up_spent_proofs()
+        .times(1)
+        .returning(|_| Ok(3));
+    let wlt = wallet(wallet_ctx()).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (CurrencyUnit::Eur, maintenance_test_slot(eur)),
+        ]),
+    );
+    let result = wlt.read().await.clean_up_spent_proofs().await;
+    assert!(matches!(result, Err(Error::Swap(_))));
+}
+
+#[tokio::test]
+async fn pending_commitments_are_processed_per_pocket() {
+    let mut ctx = wallet_ctx();
+    let commitment = cashu::SecretKey::generate().sign(&[0u8; 32]).unwrap();
+    let tx = Transaction {
+        unit: CurrencyUnit::Eur,
+        direction: TransactionDirection::Incoming,
+        status: TransactionStatus::Settled,
+        ..reclaimable_tx(Amount::from(10))
+    };
+    ctx.tx_repo.expect_load_tx().times(1).returning(|id| {
+        Err(bcr_wallet_persistence::error::Error::TransactionNotFound(
+            id,
+        ))
+    });
+    ctx.tx_repo
+        .expect_store_tx()
+        .times(1)
+        .withf(|tx| tx.unit == CurrencyUnit::Eur)
+        .returning(|tx| Ok(tx.id));
+    let mut sat = MockUnitPocket::new();
+    sat.expect_check_pending_commitments()
+        .times(1)
+        .returning(|_, _| Ok(vec![]));
+    let mut eur = MockUnitPocket::new();
+    eur.expect_check_pending_commitments()
+        .times(1)
+        .returning(move |_, _| Ok(vec![(tx.clone(), commitment)]));
+    eur.expect_delete_swap_commitment()
+        .times(1)
+        .withf(move |sig| *sig == commitment)
+        .return_const(());
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (CurrencyUnit::Eur, maintenance_test_slot(eur)),
+        ]),
+    );
+    wlt.read().await.check_pending_commitments().await.unwrap();
+}
+
+#[tokio::test]
 async fn swap_exchanged_lost_response_already_restored_counts_as_swapped() {
     let (info, keyset) = core_tests::generate_random_ecash_keyset();
     let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8)]);
@@ -6520,6 +6718,55 @@ async fn swap_exchanged_lost_response_already_restored_counts_as_swapped() {
         .await
         .unwrap();
     assert_eq!(amount, Amount::from(8));
+}
+
+#[tokio::test]
+async fn protest_swap_routes_to_owning_pocket() {
+    let mut ctx = wallet_ctx();
+    let commitment = cashu::SecretKey::generate().sign(&[0u8; 32]).unwrap();
+    ctx.client
+        .expect_mint_url()
+        .return_const(url::Url::parse("https://mint.test").unwrap());
+    ctx.tx_repo
+        .expect_store_tx()
+        .times(1)
+        .withf(|tx| {
+            tx.unit == CurrencyUnit::Eur
+                && tx.amount == Amount::from(10)
+                && tx.payment_type == PaymentType::Swap
+                && tx.status == TransactionStatus::Settled
+        })
+        .returning(|tx| Ok(tx.id));
+    let mut sat = MockUnitPocket::new();
+    sat.expect_has_commitment().returning(|_| Ok(false));
+    let mut eur = MockUnitPocket::new();
+    eur.expect_has_commitment()
+        .times(1)
+        .withf(move |sig| *sig == commitment)
+        .returning(|_| Ok(true));
+    eur.expect_protest_swap()
+        .times(1)
+        .withf(move |sig, _| *sig == commitment)
+        .returning(|_, _| {
+            Ok(ProtestResult {
+                status: wire_common::ProtestStatus::Resolved,
+                result: Some((Amount::from(10), vec![])),
+            })
+        });
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (CurrencyUnit::Eur, maintenance_test_slot(eur)),
+        ]),
+    );
+    let result = wlt.read().await.protest_swap(commitment).await.unwrap();
+    assert!(matches!(
+        result.status,
+        wire_common::ProtestStatus::Resolved
+    ));
+    assert_eq!(result.result.unwrap().0, Amount::from(10));
 }
 
 pub(crate) fn contact_payment(

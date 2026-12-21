@@ -1411,12 +1411,13 @@ impl Wallet {
 
     pub async fn restore_local_proofs(&self) -> Result<RestoreSummary> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
-        let summary = self
-            .pockets
-            .default_slot()
-            .pocket
-            .restore_local_proofs(&keysets_info, self.client.clone())
-            .await?;
+        let mut summary = RestoreSummary::default();
+        for (_, slot) in self.pockets.iter() {
+            summary += slot
+                .pocket
+                .restore_local_proofs(&keysets_info, self.client.clone())
+                .await?;
+        }
         if summary.restored > 0 {
             self.emit(WalletEventKind::BalanceUpdated);
         }
@@ -1510,29 +1511,53 @@ impl Wallet {
         Ok(updated)
     }
 
-    pub async fn recover_pending_stale_proofs(&self) -> Result<Amount> {
+    pub async fn recover_pending_stale_proofs(&self) -> Result<BTreeMap<CurrencyUnit, Amount>> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
+
         // collect ys for pending transactions, so we don't recover proofs from open transactions
-        let pending_txs_ys: Vec<cashu::PublicKey> = self
+        let mut pending_txs_ys = BTreeMap::<CurrencyUnit, Vec<cashu::PublicKey>>::new();
+        for tx in self
             .tx_repo
             .list_txs()
             .await?
             .into_iter()
             .filter(tx_can_be_refreshed)
-            .flat_map(|tx| tx.ys)
-            .collect();
-        let recovered = self
-            .pockets
-            .default_slot()
-            .pocket
-            .recover_pending_stale_proofs(
-                &pending_txs_ys,
-                &infos,
-                self.client.clone(),
-                self.swap_config(),
-            )
-            .await?;
-        Ok(recovered)
+        {
+            pending_txs_ys.entry(tx.unit).or_default().extend(tx.ys);
+        }
+
+        let mut recovered = BTreeMap::new();
+        let mut first_error = None;
+        for (unit, slot) in self.pockets.iter() {
+            // iterate by pocket and unit
+            let pending_ys = pending_txs_ys
+                .get(unit)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            match slot
+                .pocket
+                .recover_pending_stale_proofs(
+                    pending_ys,
+                    &infos,
+                    self.client.clone(),
+                    self.swap_config(),
+                )
+                .await
+            {
+                Ok(amount) => {
+                    if amount != Amount::ZERO {
+                        tracing::info!("Recovered pending stale proofs: {amount} {unit}");
+                    }
+                    recovered.insert(unit.clone(), amount);
+                }
+                Err(e) => {
+                    tracing::error!("Error recovering stale proofs for pocket {unit}: {e}");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(recovered), Err)
     }
 
     pub async fn retry_nostr_messages(&self) -> Result<usize> {
@@ -1541,13 +1566,20 @@ impl Wallet {
     }
 
     pub async fn clean_up_spent_proofs(&self) -> Result<usize> {
-        let cleaned_up = self
-            .pockets
-            .default_slot()
-            .pocket
-            .clean_up_spent_proofs(self.client.clone())
-            .await?;
-        Ok(cleaned_up)
+        let mut cleaned_up = 0;
+        let mut first_error = None;
+
+        for (unit, slot) in self.pockets.iter() {
+            match slot.pocket.clean_up_spent_proofs(self.client.clone()).await {
+                Ok(count) => cleaned_up += count,
+                Err(e) => {
+                    tracing::error!("Error cleaning up spent proofs for pocket {unit}: {e}");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(cleaned_up), Err)
     }
 
     pub async fn reclaim_foreign_mint_proofs(&self) -> Result<Amount> {
@@ -2161,11 +2193,24 @@ impl Wallet {
     }
 
     pub async fn refund_expired_exchanges(&self, tstamp: u64) -> Result<usize> {
-        self.pockets
-            .default_slot()
-            .pocket
-            .refund_expired_exchanges(tstamp, self.client_factory.as_ref())
-            .await
+        let mut refunded = 0;
+        let mut first_error = None;
+
+        for (unit, slot) in self.pockets.iter() {
+            match slot
+                .pocket
+                .refund_expired_exchanges(tstamp, self.client_factory.as_ref())
+                .await
+            {
+                Ok(count) => refunded += count,
+                Err(e) => {
+                    tracing::error!("Error refunding expired exchanges for pocket {unit}: {e}");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(refunded), Err)
     }
 
     async fn beta_url(&self, node_id: &NodeId) -> Result<url::Url> {

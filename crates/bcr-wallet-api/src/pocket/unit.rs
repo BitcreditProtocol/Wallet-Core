@@ -104,6 +104,10 @@ pub trait UnitPocketApi: super::PocketApi {
         tstamp: u64,
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<Vec<(Transaction, bitcoin::secp256k1::schnorr::Signature)>>;
+    async fn has_commitment(
+        &self,
+        commitment_sig: bitcoin::secp256k1::schnorr::Signature,
+    ) -> Result<bool>;
     async fn protest_swap(
         &self,
         commitment_sig: bitcoin::secp256k1::schnorr::Signature,
@@ -1556,6 +1560,18 @@ impl UnitPocketApi for Pocket {
                 })
             }
         }
+    }
+
+    async fn has_commitment(
+        &self,
+        commitment_sig: bitcoin::secp256k1::schnorr::Signature,
+    ) -> Result<bool> {
+        Ok(self
+            .pdb
+            .list_commitments()
+            .await?
+            .into_iter()
+            .any(|record| record.commitment == commitment_sig))
     }
 
     async fn protest_swap(
