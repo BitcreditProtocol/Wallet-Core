@@ -26,7 +26,9 @@ use bcr_wallet_core::util::{
     build_wallet_id, keypair_from_mnemonic, keypair_from_seed, seed_from_mnemonic,
 };
 use bcr_wallet_persistence::ContactStoreApi;
-use bcr_wallet_persistence::redb::{Database, build_pursedbs, build_wallet_dbs, create_db};
+use bcr_wallet_persistence::redb::{
+    Database, build_pocket_dbs, build_pursedbs, build_wallet_dbs, create_db,
+};
 use bcr_wallet_transport::NostrEventChannel;
 use bcr_wallet_transport::nostr;
 use error::{Error, Result};
@@ -1585,8 +1587,8 @@ async fn build_wallet(
     events: EventBus,
 ) -> Result<Arc<RwLock<wallet::Wallet>>> {
     // building wallet dbs
-    let (tx_repo, pocketdb, mintmeltdb, nostrdb, pending_incoming_payment_request_db) =
-        build_wallet_dbs(db_version, &w_cfg.wallet_id, &w_cfg.unit, db, seed).await?;
+    let (tx_repo, nostrdb, pending_incoming_payment_request_db) =
+        build_wallet_dbs(db_version, &w_cfg.wallet_id, &w_cfg.unit, db.clone(), seed).await?;
 
     let nostr_repo = Arc::new(nostrdb);
     let nostr_event_channel = NostrEventChannel::new();
@@ -1612,20 +1614,33 @@ async fn build_wallet(
         w_cfg.clowder_id,
     )?);
 
-    let pocketdb = Arc::new(pocketdb);
-    let pocket = Box::new(pocket::unit::Pocket::new(
-        w_cfg.unit.clone(),
-        pocketdb.clone(),
-        Arc::new(mintmeltdb),
-        seed,
-        beta_provider,
-    ));
-    let slot = wallet::pockets::PocketSlot {
-        pocket,
-        journal: pocketdb,
+    // build pockets
+    let pocket_factory: Arc<wallet::pockets::PocketFactory> = {
+        let wallet_id = w_cfg.wallet_id.clone();
+
+        Arc::new(move |unit, beta| {
+            let (pocketdb, mintmeltdb) = build_pocket_dbs(&wallet_id, unit, db.clone(), seed)?;
+
+            let pocketdb = Arc::new(pocketdb);
+            let pocket = Box::new(pocket::unit::Pocket::new(
+                unit.clone(),
+                pocketdb.clone(),
+                Arc::new(mintmeltdb),
+                seed,
+                beta,
+            ));
+
+            Ok(wallet::pockets::PocketSlot {
+                pocket,
+                journal: pocketdb,
+            })
+        })
     };
+
+    let slot = pocket_factory(&w_cfg.unit, beta_provider)?;
     let slots = wallet::pockets::PocketSlots::from([(w_cfg.unit.clone(), slot)]);
     let pockets = wallet::pockets::Pockets::new(w_cfg.unit, slots);
+
     // Wrap the client with SentinelClient to send events to sentinel nodes
     let client = {
         let cl = external::mint::SentinelClient::new(client);
@@ -1640,6 +1655,7 @@ async fn build_wallet(
         contactdb,
         Arc::new(pending_incoming_payment_request_db),
         pockets,
+        pocket_factory,
         w_cfg.name,
         w_cfg.wallet_id,
         w_cfg.pub_key,

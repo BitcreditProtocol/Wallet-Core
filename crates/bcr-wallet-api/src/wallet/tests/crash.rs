@@ -91,6 +91,7 @@ async fn crash_wallet(
         Arc::new(MockContactStoreApi::new()),
         Arc::new(MockPaymentRequestStoreApi::new()),
         super::sat_pockets(Box::new(pocket), journal),
+        super::unused_pocket_factory(),
         "wallet-1".to_owned(),
         "w-1".to_owned(),
         test_pub_key(),

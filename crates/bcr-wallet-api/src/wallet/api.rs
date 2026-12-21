@@ -1019,6 +1019,13 @@ impl WalletApi for super::Wallet {
             betas.iter().map(|(_, client)| client.clone()).collect(),
             cfg.clowder_id,
         )?;
+
+        let pockets = self.pockets.rebuild_with_beta_provider(
+            self.pockets.units().cloned(),
+            Arc::new(beta_provider),
+            self.pocket_factory.as_ref(),
+        )?;
+
         let wallet = Self::new(
             cfg.network,
             (self.client_factory)(cfg.mint),
@@ -1026,7 +1033,8 @@ impl WalletApi for super::Wallet {
             self.tx_repo.clone(),
             self.contact_repo.clone(),
             self.payment_request_repo.clone(),
-            self.pockets.with_beta_provider(Arc::new(beta_provider)),
+            pockets,
+            self.pocket_factory.clone(),
             cfg.name,
             cfg.wallet_id,
             cfg.pub_key,
