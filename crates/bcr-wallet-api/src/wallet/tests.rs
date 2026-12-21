@@ -1558,6 +1558,202 @@ async fn test_reclaim_tx_creates_second_linked_tx() {
 }
 
 #[tokio::test]
+async fn reclaim_tx_uses_transaction_unit() {
+    let mut ctx = wallet_ctx();
+    let (_, _, proofs) = test_keyset_and_proofs(&[Amount::from(8)]);
+    let y = proofs[0].y().unwrap();
+    let tx = Transaction {
+        unit: CurrencyUnit::Eur,
+        ys: vec![y],
+        ..reclaimable_tx(Amount::from(10))
+    };
+    let tx_id = tx.id;
+    ctx.client
+        .expect_get_mint_keysets()
+        .times(1)
+        .returning(|| Ok(vec![]));
+    ctx.client
+        .expect_post_check_state()
+        .times(1)
+        .withf(move |request| request.ys == vec![y])
+        .returning(|_| Ok(vec![]));
+    ctx.tx_repo
+        .expect_load_tx()
+        .times(3)
+        .returning(only_stored(tx));
+    ctx.tx_repo.expect_store_tx().times(1).returning(|tx| {
+        assert_eq!(tx.unit, CurrencyUnit::Eur);
+        assert_eq!(tx.amount, Amount::from(10));
+        assert_eq!(tx.fees.swap, Amount::from(3));
+        assert_eq!(tx.status, TransactionStatus::Canceled);
+
+        Ok(tx.id)
+    });
+    ctx.tx_repo
+        .expect_update_status()
+        .times(1)
+        .withf(move |id, status| *id == tx_id && *status == TransactionStatus::Settled)
+        .returning(|_, _| Ok(None));
+    ctx.tx_repo
+        .expect_link_txs()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+    let sat = MockUnitPocket::new();
+    let mut eur = MockUnitPocket::new();
+    eur.expect_reclaim_proofs()
+        .times(1)
+        .withf(move |ys, _, _, _| ys == [y])
+        .returning(|_, _, _, _| Ok(Amount::from(7)));
+    let mut eur_journal = MockMigrationJournalRepository::new();
+    eur_journal
+        .expect_load()
+        .times(2)
+        .returning(|| Ok(HashMap::new()));
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (
+                CurrencyUnit::Eur,
+                PocketSlot {
+                    pocket: Box::new(eur),
+                    journal: Arc::new(eur_journal),
+                },
+            ),
+        ]),
+    );
+    let amount = wlt.read().await.reclaim_tx(tx_id).await.unwrap();
+    assert_eq!(amount, Amount::from(7));
+}
+
+#[tokio::test]
+async fn refresh_tx_checks_transaction_unit_journal() {
+    let mut ctx = wallet_ctx();
+    let (_, entry) = balance_test_journal_entry(CurrencyUnit::Eur, [2u8; 32], 8, None);
+    let y = entry.proof.y().unwrap();
+    let tx = Transaction {
+        unit: CurrencyUnit::Eur,
+        ys: vec![y],
+        ..reclaimable_tx(Amount::from(8))
+    };
+    let tx_id = tx.id;
+    ctx.tx_repo
+        .expect_load_tx()
+        .times(1)
+        .returning(only_stored(tx));
+
+    let mut eur_journal = MockMigrationJournalRepository::new();
+    eur_journal
+        .expect_load()
+        .times(1)
+        .returning(move || Ok(HashMap::from([(y, entry.clone())])));
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (
+                CurrencyUnit::Sat,
+                maintenance_test_slot(MockUnitPocket::new()),
+            ),
+            (
+                CurrencyUnit::Eur,
+                PocketSlot {
+                    pocket: Box::new(MockUnitPocket::new()),
+                    journal: Arc::new(eur_journal),
+                },
+            ),
+        ]),
+    );
+    assert!(!wlt.read().await.refresh_tx(tx_id).await.unwrap());
+}
+
+#[tokio::test]
+async fn refresh_txs_checks_journals_by_unit() {
+    let mut ctx = wallet_ctx();
+    let (_, _, proofs) = test_keyset_and_proofs(&[Amount::from(8)]);
+    let sat_y = proofs[0].y().unwrap();
+    let (_, eur_entry) = balance_test_journal_entry(CurrencyUnit::Eur, [3u8; 32], 16, None);
+    let eur_y = eur_entry.proof.y().unwrap();
+    let sat_tx = Transaction {
+        ys: vec![sat_y],
+        ..reclaimable_tx(Amount::from(8))
+    };
+    let eur_tx = Transaction {
+        unit: CurrencyUnit::Eur,
+        ys: vec![eur_y],
+        ..reclaimable_tx(Amount::from(16))
+    };
+    ctx.tx_repo
+        .expect_list_txs()
+        .times(1)
+        .returning(move || Ok(vec![sat_tx.clone(), eur_tx.clone()]));
+    ctx.client
+        .expect_post_check_state()
+        .times(1)
+        .withf(move |request| request.ys == vec![sat_y])
+        .returning(|_| Ok(vec![]));
+    let mut sat_journal = MockMigrationJournalRepository::new();
+    sat_journal
+        .expect_load()
+        .times(1)
+        .returning(|| Ok(HashMap::new()));
+    let mut eur_journal = MockMigrationJournalRepository::new();
+    eur_journal
+        .expect_load()
+        .times(1)
+        .returning(move || Ok(HashMap::from([(eur_y, eur_entry.clone())])));
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (
+                CurrencyUnit::Sat,
+                PocketSlot {
+                    pocket: Box::new(MockUnitPocket::new()),
+                    journal: Arc::new(sat_journal),
+                },
+            ),
+            (
+                CurrencyUnit::Eur,
+                PocketSlot {
+                    pocket: Box::new(MockUnitPocket::new()),
+                    journal: Arc::new(eur_journal),
+                },
+            ),
+        ]),
+    );
+    assert_eq!(wlt.read().await.refresh_txs().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn finish_migration_visits_all_pockets() {
+    let mut ctx = wallet_ctx();
+    ctx.tx_repo
+        .expect_list_txs()
+        .times(1)
+        .returning(|| Ok(vec![]));
+    let slot = || {
+        let mut journal = MockMigrationJournalRepository::new();
+        journal
+            .expect_load()
+            .times(2)
+            .returning(|| Ok(HashMap::new()));
+        journal.expect_prune_swapped().times(1).returning(|| Ok(()));
+        PocketSlot {
+            pocket: Box::new(MockUnitPocket::new()),
+            journal: Arc::new(journal),
+        }
+    };
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([(CurrencyUnit::Sat, slot()), (CurrencyUnit::Eur, slot())]),
+    );
+    wlt.read().await.finish_migration().await.unwrap();
+}
+
+#[tokio::test]
 async fn test_list_txs_all_sorts() {
     for sort in [
         TransactionSort::TimeAsc,

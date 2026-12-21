@@ -922,7 +922,13 @@ impl WalletApi for super::Wallet {
                     | MigrationJournalState::Reclaimed(_) => continue,
                 }
                 match self
-                    .exchange_journaled(substitute.as_ref(), &header, y, entry)
+                    .exchange_journaled(
+                        self.pockets.default_slot(),
+                        substitute.as_ref(),
+                        &header,
+                        y,
+                        entry,
+                    )
                     .await
                 {
                     Ok(unlocked) => {
@@ -1013,8 +1019,12 @@ impl WalletApi for super::Wallet {
             )
             .await
             .map_err(|_| Error::MigrationIncomplete(exchanged_ys.len()))?;
-            self.mark_swapped_in(exchanged_ys, MigrationJournalState::Swapped)
-                .await?;
+            self.mark_swapped_in(
+                self.pockets.default_unit(),
+                exchanged_ys,
+                MigrationJournalState::Swapped,
+            )
+            .await?;
         }
 
         Ok(WalletConfig {
@@ -1079,38 +1089,49 @@ impl WalletApi for super::Wallet {
     }
 
     async fn finish_migration(&self) -> Result<()> {
-        let unfinished = self
-            .pockets
-            .default_slot()
-            .journal
-            .load()
-            .await?
-            .values()
-            .filter(|e| {
-                &e.header.substitute_url != self.client.mint_url()
-                    && matches!(
-                        e.state,
-                        MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
-                    )
-            })
-            .count();
+        let mut unfinished = 0;
+        for (_, slot) in self.pockets.iter() {
+            unfinished += slot
+                .journal
+                .load()
+                .await?
+                .values()
+                .filter(|e| {
+                    &e.header.substitute_url != self.client.mint_url()
+                        && matches!(
+                            e.state,
+                            MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
+                        )
+                })
+                .count();
+        }
+
         if unfinished > 0 {
             return Err(Error::MigrationIncomplete(unfinished));
         }
+
         self.recover_held().await?;
-        self.pockets.default_slot().journal.prune_swapped().await?;
+        for (_, slot) in self.pockets.iter() {
+            slot.journal.prune_swapped().await?;
+        }
+
         Ok(())
     }
 
     async fn has_migration_entries(&self) -> Result<bool> {
-        Ok(self
-            .pockets
-            .default_slot()
-            .journal
-            .load()
-            .await?
-            .values()
-            .any(|e| &e.header.substitute_url == self.client.mint_url()))
+        for (_, slot) in self.pockets.iter() {
+            if slot
+                .journal
+                .load()
+                .await?
+                .values()
+                .any(|e| &e.header.substitute_url == self.client.mint_url())
+            {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
     }
 
     async fn prepare_pay_by_token(
