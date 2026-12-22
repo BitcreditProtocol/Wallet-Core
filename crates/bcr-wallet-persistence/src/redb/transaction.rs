@@ -8,7 +8,9 @@ use bcr_common::wire::borsh::{
     deserialize_cashu_amount, deserialize_from_str, deserialize_vec_of_strs, serialize_as_str,
     serialize_cashu_amount, serialize_vec_of_strs,
 };
-use bcr_wallet_core::types::{PaymentType, Transaction, TransactionFilters, TransactionStatus};
+use bcr_wallet_core::types::{
+    PaymentType, Transaction, TransactionFees, TransactionFilters, TransactionStatus,
+};
 use borsh::{BorshDeserialize, BorshSerialize};
 use nostr::event::EventId;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
@@ -405,27 +407,31 @@ impl TransactionDB {
     ) -> Result<Uuid> {
         let id = tx.id;
         let tstamp = tx.tstamp;
-        let entry = StoredTransaction::V2(tx.into());
         let write_txn = db.begin_write()?;
 
         {
             let mut table = write_txn.open_table(tx_table)?;
             let mut index = write_txn.open_table(index_table)?;
-            let serialized =
-                borsh::to_vec(&entry).map_err(|e| Error::BorshSerialization(e.to_string()))?;
-
-            let old = table
-                .insert(id.as_bytes().as_slice(), serialized)?
-                .map(|v| v.value());
-            if let Some(old) = old {
-                let old: StoredTransaction = borsh::from_slice(&old)
-                    .map_err(|e| Error::BorshSerialization(e.to_string()))?;
-                let old_tstamp = old.tstamp();
-                if old_tstamp != tstamp {
-                    index.remove(Self::transaction_index_key(old_tstamp, &id).as_slice())?;
+            let stored = table
+                .get(id.as_bytes().as_slice())?
+                .map(|entry| borsh::from_slice::<StoredTransaction>(entry.value().as_slice()))
+                .transpose()
+                .map_err(|e| Error::BorshSerialization(e.to_string()))?;
+            let is_new = stored.is_none();
+            let entry = match stored {
+                None => Some(tx),
+                Some(stored) => {
+                    with_onchain_details(Transaction::try_from(stored_tx_data(stored)?)?, tx)
                 }
+            };
+            if let Some(tx) = entry {
+                let serialized = borsh::to_vec(&StoredTransaction::V2(tx.into()))
+                    .map_err(|e| Error::BorshSerialization(e.to_string()))?;
+                table.insert(id.as_bytes().as_slice(), serialized)?;
             }
-            index.insert(Self::transaction_index_key(tstamp, &id).as_slice(), ())?;
+            if is_new {
+                index.insert(Self::transaction_index_key(tstamp, &id).as_slice(), ())?;
+            }
         }
 
         write_txn.commit()?;
@@ -800,6 +806,24 @@ impl TransactionRepository for TransactionDB {
 }
 
 // after migrations, everything has to be v2
+/// The onchain transaction a protest recorded first, with the fees, amount and memo of the payment
+/// that finished after it.
+fn with_onchain_details(stored: Transaction, finished: Transaction) -> Option<Transaction> {
+    let paid = |fees: &TransactionFees| {
+        [fees.swap, fees.network, fees.melt]
+            .iter()
+            .any(|fee| *fee != cashu::Amount::ZERO)
+    };
+    let same_quote = stored.quote_id.is_some() && stored.quote_id == finished.quote_id;
+    (same_quote && !paid(&stored.fees) && paid(&finished.fees)).then(|| Transaction {
+        fees: finished.fees,
+        amount: finished.amount,
+        memo: finished.memo,
+        btc_tx_id: stored.btc_tx_id.or(finished.btc_tx_id),
+        ..stored
+    })
+}
+
 fn stored_tx_data(stored_tx: StoredTransaction) -> Result<StoredTransactionPayloadV2> {
     match stored_tx {
         StoredTransaction::V1(_) => Err(Error::InvalidTransactionData("v1".to_string())),
@@ -888,6 +912,48 @@ pub(super) mod tests {
         let loaded = repo.load_tx(tx_id).await.expect("load_tx works");
 
         assert_eq!(loaded.id, tx.id);
+    }
+
+    #[tokio::test]
+    async fn store_tx_completes_a_payment_its_protest_recorded_first() {
+        let repo = get_db(&wallet_id());
+        let mut protested = test_tx();
+        protested.quote_id = Some(Uuid::new_v4());
+        protested.fees = TransactionFees::default();
+        protested.memo = Some("Melt protest resolved".to_string());
+        protested.status = TransactionStatus::Settled;
+        repo.store_tx(protested.clone()).await.unwrap();
+
+        let mut finished = protested.clone();
+        finished.fees.melt = Amount::from(7u64);
+        finished.memo = Some("rent".to_string());
+        repo.store_tx(finished).await.unwrap();
+        repo.store_tx(protested.clone()).await.unwrap();
+
+        let loaded = repo.load_tx(protested.id).await.unwrap();
+        assert_eq!(loaded.fees.melt, Amount::from(7u64));
+        assert_eq!(loaded.memo.as_deref(), Some("rent"));
+        assert_eq!(repo.list_txs().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn store_tx_keeps_existing_settled_status() {
+        let repo = get_db(&wallet_id());
+
+        let mut tx = test_tx();
+        tx.status = TransactionStatus::Settled;
+        repo.store_tx(tx.clone()).await.unwrap();
+
+        let mut retry = tx.clone();
+        retry.status = TransactionStatus::Pending;
+        retry.memo = Some("other".to_string());
+        let id = repo.store_tx(retry).await.unwrap();
+
+        assert_eq!(id, tx.id);
+        let loaded = repo.load_tx(id).await.unwrap();
+        assert_eq!(loaded.status, TransactionStatus::Settled);
+        assert_eq!(loaded.memo, tx.memo);
+        assert_eq!(repo.list_txs().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
