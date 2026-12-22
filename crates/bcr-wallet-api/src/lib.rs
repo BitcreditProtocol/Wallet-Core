@@ -1084,9 +1084,8 @@ impl AppState {
 
         let wallet = self.held_wallet(&wallet_id).await?;
         let wlt = wallet.read().await;
-        let recovered = wlt.recover_pending_stale_proofs().await?;
 
-        Ok(recovered[&wlt.unit()])
+        wlt.recover_pending_stale_proofs_default().await
     }
 
     // Refund intermint exchanges whose locktime has passed
@@ -1338,13 +1337,16 @@ impl AppState {
                     );
                 }
             }
-            match self
-                .wallet_recover_pending_stale_proofs(wallet_id.to_owned())
-                .await
-            {
+            let recovered = async {
+                let wallet = self.held_wallet(wallet_id).await?;
+                let wlt = wallet.read().await;
+                wlt.recover_pending_stale_proofs().await
+            }
+            .await;
+            match recovered {
                 Ok(recovered) => {
                     tracing::info!(
-                        "Recovered pending stale proofs for wallet {wallet_id}, recovered: {recovered}"
+                        "Recovered pending stale proofs for wallet {wallet_id}: {recovered:?}"
                     );
                 }
                 Err(e) => {

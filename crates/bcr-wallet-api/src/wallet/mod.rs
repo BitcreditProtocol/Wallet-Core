@@ -1559,6 +1559,27 @@ impl Wallet {
     }
 
     pub async fn recover_pending_stale_proofs(&self) -> Result<BTreeMap<CurrencyUnit, Amount>> {
+        self.recover_pending_stale_proofs_in_slots(self.pockets.iter())
+            .await
+    }
+
+    pub(crate) async fn recover_pending_stale_proofs_default(&self) -> Result<Amount> {
+        let unit = self.pockets.default_unit();
+
+        let recovered = self
+            .recover_pending_stale_proofs_in_slots(std::iter::once((
+                unit,
+                self.pockets.default_slot(),
+            )))
+            .await?;
+
+        Ok(recovered[unit])
+    }
+
+    async fn recover_pending_stale_proofs_in_slots<'a>(
+        &self,
+        slots: impl IntoIterator<Item = (&'a CurrencyUnit, &'a PocketSlot)>,
+    ) -> Result<BTreeMap<CurrencyUnit, Amount>> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
 
         // collect ys for pending transactions, so we don't recover proofs from open transactions
@@ -1575,7 +1596,7 @@ impl Wallet {
 
         let mut recovered = BTreeMap::new();
         let mut first_error = None;
-        for (unit, slot) in self.pockets.iter() {
+        for (unit, slot) in slots {
             // iterate by pocket and unit
             let pending_ys = pending_txs_ys
                 .get(unit)

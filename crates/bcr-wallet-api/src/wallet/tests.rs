@@ -1437,6 +1437,55 @@ async fn recover_pending_stale_proofs_is_unit_aware() {
 }
 
 #[tokio::test]
+async fn recover_pending_stale_proofs_default_only_visits_default_pocket() {
+    let mut ctx = wallet_ctx();
+    ctx.client
+        .expect_get_mint_keysets()
+        .times(1)
+        .returning(|| Ok(vec![]));
+    let (_, _, proofs) = test_keyset_and_proofs(&[Amount::from(8), Amount::from(16)]);
+    let sat_y = proofs[0].y().unwrap();
+    let eur_y = proofs[1].y().unwrap();
+    let sat_tx = Transaction {
+        ys: vec![sat_y],
+        ..reclaimable_tx(Amount::from(8))
+    };
+    let eur_tx = Transaction {
+        unit: CurrencyUnit::Eur,
+        ys: vec![eur_y],
+        ..reclaimable_tx(Amount::from(16))
+    };
+    ctx.tx_repo
+        .expect_list_txs()
+        .times(1)
+        .returning(move || Ok(vec![sat_tx.clone(), eur_tx.clone()]));
+
+    // The SAT pocket must not be accessed
+    let sat = MockUnitPocket::new();
+    let mut eur = MockUnitPocket::new();
+    eur.expect_recover_pending_stale_proofs()
+        .times(1)
+        .withf(move |ys, _, _, _| ys == [eur_y])
+        .returning(|_, _, _, _| Ok(Amount::from(20)));
+
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Eur,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (CurrencyUnit::Eur, maintenance_test_slot(eur)),
+        ]),
+    );
+    let recovered = wlt
+        .read()
+        .await
+        .recover_pending_stale_proofs_default()
+        .await
+        .unwrap();
+    assert_eq!(recovered, Amount::from(20));
+}
+
+#[tokio::test]
 async fn test_reclaim_tx_errors_if_transaction_cant_be_reclaimed() {
     let mut ctx = wallet_ctx();
     ctx.journal.expect_load().returning(|| Ok(HashMap::new()));
