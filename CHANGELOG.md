@@ -2,6 +2,7 @@
 
 * Seed counter reservations are persisted: a refused swap or onchain mint quote gives its counters back, a retry of the same inputs reuses them and a reopened wallet releases those never sent (adds pocket DB tables `counter_reservations` and `released_counters`, no migration needed)
 * Wallet betas are stored and found by clowder node id instead of mint url, so the rabid, offline and substitute quorums count each beta once (breaking DB change)
+* Preparing a send, melt or payment no longer replaces an earlier prepared one: each is kept by its request id (up to 16 per kind, the oldest is dropped) until it is paid, so `wallet_pay` works for any prepared payment in any order
 
 # 0.9.18
 
