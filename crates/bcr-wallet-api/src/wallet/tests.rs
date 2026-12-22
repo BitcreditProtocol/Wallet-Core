@@ -1199,7 +1199,6 @@ async fn prepared_payments_pay_in_reverse_order() {
     ctx.client
         .expect_mint_url()
         .return_const(url::Url::from_str("https://mint.example").unwrap());
-    ctx.pocket.expect_unit().returning(|| CurrencyUnit::Sat);
     ctx.pocket
         .expect_pay_onchain_melt()
         .times(1)
@@ -2626,7 +2625,7 @@ async fn prepare_pay_by_token_rejects_a_unit_without_a_pocket() {
         .await;
 
     assert!(matches!(res, Err(Error::InvalidCurrencyUnit(u)) if u == "eur"));
-    assert!(wlt.read().await.current_payment.lock().await.is_none());
+    assert_eq!(wlt.read().await.current_payments.len(), 0);
 }
 
 #[tokio::test]

@@ -565,12 +565,27 @@ impl Pocket {
         target_amount: Amount,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
     ) -> Result<(SendSummary, SendReference)> {
-        let mut unspent_proofs = self.pdb.list_unspent().await?;
+        let unspent_proofs = self.pdb.list_unspent().await?;
+        let mut free_proofs = unspent_proofs.clone();
         for ys in self.prepared_sends.collect(|r| r.plan.inputs().to_vec()) {
             for y in ys {
-                unspent_proofs.remove(&y);
+                free_proofs.remove(&y);
             }
         }
+        match self.plan_send(target_amount, &free_proofs, keysets_info) {
+            Err(Error::InsufficientBalance(..)) if free_proofs.len() < unspent_proofs.len() => {
+                self.plan_send(target_amount, &unspent_proofs, keysets_info)
+            }
+            planned => planned,
+        }
+    }
+
+    fn plan_send(
+        &self,
+        target_amount: Amount,
+        unspent_proofs: &HashMap<cdk01::PublicKey, Proof>,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+    ) -> Result<(SendSummary, SendReference)> {
         let mut proofs: Vec<(&cdk01::PublicKey, &Proof)> = unspent_proofs.iter().collect();
         // sort by amount as required by `prepare_payment`, ties spend the earliest expiring keyset first
         proofs.sort_by_key(|(y, proof)| {
@@ -5165,5 +5180,23 @@ mod tests {
             "second prepared send (wallet holds 4,4,16) not payable after paying the first: {:?}",
             second.err()
         );
+    }
+
+    #[tokio::test]
+    async fn preparing_again_after_abandoning_a_preview_still_works() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = test_kinfos(info);
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8)]);
+        let pdb = in_memory_pdb();
+        for p in proofs {
+            pdb.store_new(p).await.unwrap();
+        }
+        let pocket = pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()));
+        pocket
+            .prepare_send(Amount::from(8), &k_infos)
+            .await
+            .unwrap();
+        let second = pocket.prepare_send(Amount::from(8), &k_infos).await;
+        assert!(second.is_ok(), "second preview: {:?}", second.err());
     }
 }
