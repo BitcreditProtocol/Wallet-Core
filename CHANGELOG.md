@@ -3,6 +3,7 @@
 * Seed counter reservations are persisted: a refused swap or onchain mint quote gives its counters back, a retry of the same inputs reuses them and a reopened wallet releases those never sent (adds pocket DB tables `counter_reservations` and `released_counters`, no migration needed)
 * Wallet betas are stored and found by clowder node id instead of mint url, so the rabid, offline and substitute quorums count each beta once (breaking DB change)
 * Send and melt protest transaction ids derive from the proofs' ys, a resolved mint protest uses its quote id and `store_tx` keeps an existing transaction, so a retry no longer records a duplicate
+    * A payment that finishes after its protest was recorded adds its fees, amount and memo to that transaction
 
 # 0.9.18
 
