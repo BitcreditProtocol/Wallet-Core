@@ -570,23 +570,30 @@ impl WalletApi for super::Wallet {
 
     async fn check_pending_commitments(&self) -> Result<()> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
-        let received = self
-            .pockets
-            .default_slot()
-            .pocket
-            .check_pending_commitments(now, self.client.clone())
-            .await?;
-        for (tx, commitment) in received {
-            if !self.has_tx(tx.id).await? {
-                self.store_tx(tx).await?;
+        let mut first_error = None;
+        for (unit, slot) in self.pockets.iter() {
+            let result: Result<()> = async {
+                let received = slot
+                    .pocket
+                    .check_pending_commitments(now, self.client.clone())
+                    .await?;
+                for (tx, commitment) in received {
+                    if !self.has_tx(tx.id).await? {
+                        self.store_tx(tx).await?;
+                    }
+                    slot.pocket.delete_swap_commitment(commitment).await;
+                }
+                Ok(())
             }
-            self.pockets
-                .default_slot()
-                .pocket
-                .delete_swap_commitment(commitment)
-                .await;
+            .await;
+
+            if let Err(e) = result {
+                tracing::error!("Error checking pending commitments for pocket {unit}: {e}");
+                first_error.get_or_insert(e);
+            }
         }
-        Ok(())
+
+        first_error.map_or(Ok(()), Err)
     }
 
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult> {
@@ -628,9 +635,22 @@ impl WalletApi for super::Wallet {
         &self,
         commitment_sig: bitcoin::secp256k1::schnorr::Signature,
     ) -> Result<WalletProtestResult> {
-        let ProtestResult { status, result } = self
-            .pockets
-            .default_slot()
+        let mut owner = None;
+        for (unit, slot) in self.pockets.iter() {
+            if slot.pocket.has_commitment(commitment_sig).await? {
+                owner = Some((unit, slot));
+                break;
+            }
+        }
+
+        let Some((unit, slot)) = owner else {
+            return Err(bcr_wallet_persistence::error::Error::Custom(format!(
+                "commitment not found: {commitment_sig}"
+            ))
+            .into());
+        };
+
+        let ProtestResult { status, result } = slot
             .pocket
             .protest_swap(commitment_sig, self.client.clone())
             .await?;
@@ -644,7 +664,7 @@ impl WalletApi for super::Wallet {
                 direction: TransactionDirection::Incoming,
                 memo: Some("Swap protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.unit(),
+                unit: unit.clone(),
                 ys: ys.clone(),
                 payment_type: PaymentType::Swap,
                 status: TransactionStatus::Settled,
@@ -902,7 +922,13 @@ impl WalletApi for super::Wallet {
                     | MigrationJournalState::Reclaimed(_) => continue,
                 }
                 match self
-                    .exchange_journaled(substitute.as_ref(), &header, y, entry)
+                    .exchange_journaled(
+                        self.pockets.default_slot(),
+                        substitute.as_ref(),
+                        &header,
+                        y,
+                        entry,
+                    )
                     .await
                 {
                     Ok(unlocked) => {
@@ -993,8 +1019,12 @@ impl WalletApi for super::Wallet {
             )
             .await
             .map_err(|_| Error::MigrationIncomplete(exchanged_ys.len()))?;
-            self.mark_swapped_in(exchanged_ys, MigrationJournalState::Swapped)
-                .await?;
+            self.mark_swapped_in(
+                self.pockets.default_unit(),
+                exchanged_ys,
+                MigrationJournalState::Swapped,
+            )
+            .await?;
         }
 
         Ok(WalletConfig {
@@ -1059,38 +1089,49 @@ impl WalletApi for super::Wallet {
     }
 
     async fn finish_migration(&self) -> Result<()> {
-        let unfinished = self
-            .pockets
-            .default_slot()
-            .journal
-            .load()
-            .await?
-            .values()
-            .filter(|e| {
-                &e.header.substitute_url != self.client.mint_url()
-                    && matches!(
-                        e.state,
-                        MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
-                    )
-            })
-            .count();
+        let mut unfinished = 0;
+        for (_, slot) in self.pockets.iter() {
+            unfinished += slot
+                .journal
+                .load()
+                .await?
+                .values()
+                .filter(|e| {
+                    &e.header.substitute_url != self.client.mint_url()
+                        && matches!(
+                            e.state,
+                            MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
+                        )
+                })
+                .count();
+        }
+
         if unfinished > 0 {
             return Err(Error::MigrationIncomplete(unfinished));
         }
+
         self.recover_held().await?;
-        self.pockets.default_slot().journal.prune_swapped().await?;
+        for (_, slot) in self.pockets.iter() {
+            slot.journal.prune_swapped().await?;
+        }
+
         Ok(())
     }
 
     async fn has_migration_entries(&self) -> Result<bool> {
-        Ok(self
-            .pockets
-            .default_slot()
-            .journal
-            .load()
-            .await?
-            .values()
-            .any(|e| &e.header.substitute_url == self.client.mint_url()))
+        for (_, slot) in self.pockets.iter() {
+            if slot
+                .journal
+                .load()
+                .await?
+                .values()
+                .any(|e| &e.header.substitute_url == self.client.mint_url())
+            {
+                return Ok(true);
+            }
+        }
+
+        Ok(false)
     }
 
     async fn prepare_pay_by_token(
@@ -1361,9 +1402,11 @@ impl WalletApi for super::Wallet {
         self.nostr_transport.shutdown().await;
         // shut down nostr consumer
         self.nostr_shutdown.cancel();
-        // delete the pocket
-        if let Err(e) = self.pockets.default_slot().pocket.delete().await {
-            tracing::error!("Error deleting pocket for wallet {}: {e}", self.id())
+        // Delete all open pockets
+        for (unit, slot) in self.pockets.iter() {
+            if let Err(e) = slot.pocket.delete().await {
+                tracing::error!("Error deleting pocket {unit} for wallet {}: {e}", self.id());
+            }
         }
 
         // delete transaction tables

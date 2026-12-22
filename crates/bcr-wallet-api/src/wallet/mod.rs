@@ -118,7 +118,7 @@ pub struct Wallet {
     payment_request_repo: Arc<dyn PaymentRequestStoreApi>,
     pockets: Pockets,
     pocket_factory: Arc<PocketFactory>,
-    swapped_in: std::sync::Mutex<HashSet<cashu::PublicKey>>,
+    swapped_in: std::sync::Mutex<BTreeMap<CurrencyUnit, HashSet<cashu::PublicKey>>>,
     name: String,
     id: String,
     pub_key: secp256k1::PublicKey,
@@ -187,7 +187,7 @@ impl Wallet {
                 payment_request_repo,
                 pockets,
                 pocket_factory,
-                swapped_in: std::sync::Mutex::new(HashSet::new()),
+                swapped_in: std::sync::Mutex::new(BTreeMap::new()),
                 name,
                 id,
                 pub_key,
@@ -879,6 +879,7 @@ impl Wallet {
 
     async fn exchange_journaled(
         &self,
+        slot: &PocketSlot,
         substitute: &dyn ClowderMintConnector,
         header: &MigrationJournalHeader,
         y: cashu::PublicKey,
@@ -901,9 +902,7 @@ impl Wallet {
             &header.substitute_clowder_id,
             0,
         )?;
-        self.pockets
-            .default_slot()
-            .journal
+        slot.journal
             .update(vec![y], MigrationJournalState::Exchanged(beta_proofs))
             .await?;
         Ok(unlocked)
@@ -913,7 +912,7 @@ impl Wallet {
         &self,
         tx: &Transaction,
     ) -> Result<Option<Vec<(cashu::PublicKey, MigrationJournalEntry)>>> {
-        let mut entries = self.pockets.default_slot().journal.load().await?;
+        let mut entries = self.pockets.get(&tx.unit)?.journal.load().await?;
         let mut journaled: Vec<_> = tx
             .ys
             .iter()
@@ -930,18 +929,35 @@ impl Wallet {
     }
 
     pub(crate) async fn recover_held(&self) -> Result<()> {
-        let in_tx: HashSet<_> = self
+        let mut in_tx = BTreeMap::<CurrencyUnit, HashSet<cashu::PublicKey>>::new();
+        for tx in self
             .tx_repo
             .list_txs()
             .await?
             .into_iter()
             .filter(tx_can_be_refreshed)
-            .flat_map(|tx| tx.ys)
-            .collect();
+        {
+            in_tx.entry(tx.unit).or_default().extend(tx.ys);
+        }
+        let empty = HashSet::new();
+        for (unit, slot) in self.pockets.iter() {
+            self.recover_held_in_slot(unit, slot, in_tx.get(unit).unwrap_or(&empty))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn recover_held_in_slot(
+        &self,
+        unit: &CurrencyUnit,
+        slot: &PocketSlot,
+        in_tx: &HashSet<cashu::PublicKey>,
+    ) -> Result<()> {
         let mut held = Vec::new();
         let mut ys = Vec::new();
         let mut unlocked = Vec::new();
-        for (y, entry) in self.pockets.default_slot().journal.load().await? {
+
+        for (y, entry) in slot.journal.load().await? {
             if &entry.header.substitute_url != self.client.mint_url() || in_tx.contains(&y) {
                 continue;
             }
@@ -964,7 +980,7 @@ impl Wallet {
             for (y, entry) in held {
                 let header = entry.header.clone();
                 match self
-                    .exchange_journaled(self.client.as_ref(), &header, y, entry)
+                    .exchange_journaled(slot, self.client.as_ref(), &header, y, entry)
                     .await
                 {
                     Ok(proofs) => {
@@ -1002,14 +1018,10 @@ impl Wallet {
                     ..header.clone()
                 };
                 if fresh != header {
-                    self.pockets
-                        .default_slot()
-                        .journal
-                        .rehead(header, fresh)
-                        .await?;
+                    slot.journal.rehead(header, fresh).await?;
                 }
             }
-            let journal = self.pockets.default_slot().journal.load().await?;
+            let journal = slot.journal.load().await?;
             held = failed
                 .into_iter()
                 .filter_map(|(y, _)| journal.get(&y).map(|e| (y, e.clone())))
@@ -1019,41 +1031,54 @@ impl Wallet {
             return Ok(());
         }
         self.swap_exchanged(
-            self.pockets.default_slot().pocket.as_ref(),
+            slot.pocket.as_ref(),
             self.client.clone(),
             &self.mint_keyset_infos,
             unlocked,
             self.swap_config(),
         )
         .await?;
-        self.mark_swapped_in(ys, MigrationJournalState::Swapped)
+        self.mark_swapped_in(unit, ys, MigrationJournalState::Swapped)
             .await?;
         Ok(())
     }
 
     pub(crate) async fn mark_swapped_in(
         &self,
+        unit: &CurrencyUnit,
         ys: Vec<cashu::PublicKey>,
         state: MigrationJournalState,
     ) -> Result<()> {
-        self.swapped_in.lock().unwrap().extend(ys.iter().copied());
-        self.pockets
-            .default_slot()
-            .journal
-            .update(ys.clone(), state)
-            .await?;
+        let slot = self.pockets.get(unit)?;
+        self.swapped_in
+            .lock()
+            .unwrap()
+            .entry(unit.clone())
+            .or_default()
+            .extend(ys.iter().copied());
+        slot.journal.update(ys.clone(), state).await?;
+
         let mut swapped_in = self.swapped_in.lock().unwrap();
-        for y in &ys {
-            swapped_in.remove(y);
+        if let Some(unit_ys) = swapped_in.get_mut(unit) {
+            for y in &ys {
+                unit_ys.remove(y);
+            }
+            if unit_ys.is_empty() {
+                swapped_in.remove(unit);
+            }
         }
+
         Ok(())
     }
 
     async fn reclaim_journaled(
         &self,
+        unit: &CurrencyUnit,
         entries: Vec<(cashu::PublicKey, MigrationJournalEntry)>,
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
     ) -> Result<Amount> {
+        let slot = self.pockets.get(unit)?;
+
         if let Some(amount) = reclaimed_amount(&entries) {
             return Ok(amount);
         }
@@ -1076,7 +1101,7 @@ impl Wallet {
                 | MigrationJournalState::Reclaimed(_) => {
                     let header = entry.header.clone();
                     unlocked.extend(
-                        self.exchange_journaled(self.client.as_ref(), &header, y, entry)
+                        self.exchange_journaled(slot, self.client.as_ref(), &header, y, entry)
                             .await?,
                     )
                 }
@@ -1087,7 +1112,7 @@ impl Wallet {
             Amount::ZERO
         } else {
             self.swap_exchanged(
-                self.pockets.default_slot().pocket.as_ref(),
+                slot.pocket.as_ref(),
                 self.client.clone(),
                 keysets_info,
                 unlocked,
@@ -1095,22 +1120,21 @@ impl Wallet {
             )
             .await?
         };
-        self.mark_swapped_in(ys, MigrationJournalState::Reclaimed(amount))
+        self.mark_swapped_in(unit, ys, MigrationJournalState::Reclaimed(amount))
             .await?;
         Ok(amount)
     }
 
     async fn finish_reclaim(
         &self,
+        slot: &PocketSlot,
         entries: &[(cashu::PublicKey, MigrationJournalEntry)],
     ) -> Result<()> {
         let ys = entries.iter().map(|(y, _)| *y).collect();
-        self.pockets
-            .default_slot()
-            .journal
+        slot.journal
             .update(ys, MigrationJournalState::Swapped)
             .await?;
-        self.pockets.default_slot().journal.prune_swapped().await?;
+        slot.journal.prune_swapped().await?;
         Ok(())
     }
 
@@ -1342,7 +1366,7 @@ impl Wallet {
                 .await?
                 .into_iter()
                 .filter(|(y, e)| {
-                    !swapped_in.contains(y)
+                    !swapped_in.get(unit).is_some_and(|ys| ys.contains(y))
                         && matches!(
                             e.state,
                             MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
@@ -1411,12 +1435,13 @@ impl Wallet {
 
     pub async fn restore_local_proofs(&self) -> Result<RestoreSummary> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
-        let summary = self
-            .pockets
-            .default_slot()
-            .pocket
-            .restore_local_proofs(&keysets_info, self.client.clone())
-            .await?;
+        let mut summary = RestoreSummary::default();
+        for (_, slot) in self.pockets.iter() {
+            summary += slot
+                .pocket
+                .restore_local_proofs(&keysets_info, self.client.clone())
+                .await?;
+        }
         if summary.restored > 0 {
             self.emit(WalletEventKind::BalanceUpdated);
         }
@@ -1459,13 +1484,36 @@ impl Wallet {
     }
 
     pub async fn refresh_txs(&self) -> Result<usize> {
-        let journal = self.pockets.default_slot().journal.load().await?;
+        let mut journals = BTreeMap::new();
+        let mut first_error = None;
+
+        for (unit, slot) in self.pockets.iter() {
+            match slot.journal.load().await {
+                Ok(journal) => {
+                    journals.insert(unit.clone(), journal);
+                }
+                Err(e) => {
+                    tracing::error!("Error loading migration journal for {unit}: {e}");
+                    first_error.get_or_insert(Error::from(e));
+                }
+            }
+        }
+
         let mut candidates = Vec::new();
         for tx in self.tx_repo.list_txs().await? {
             if !tx_can_be_refreshed(&tx) || tx.ys.is_empty() {
                 continue;
             }
+            let Some(journal) = journals.get(&tx.unit) else {
+                tracing::warn!(
+                    "Skipping refresh of tx {}: no available journal for {}",
+                    tx.id,
+                    tx.unit
+                );
+                continue;
+            };
             let journaled = tx.ys.iter().filter(|y| journal.contains_key(y)).count();
+
             if journaled == tx.ys.len() {
                 continue;
             }
@@ -1507,32 +1555,77 @@ impl Wallet {
                 Err(e) => tracing::error!("Error refreshing tx {}: {e}", tx.id),
             }
         }
-        Ok(updated)
+        first_error.map_or(Ok(updated), Err)
     }
 
-    pub async fn recover_pending_stale_proofs(&self) -> Result<Amount> {
+    pub async fn recover_pending_stale_proofs(&self) -> Result<BTreeMap<CurrencyUnit, Amount>> {
+        self.recover_pending_stale_proofs_in_slots(self.pockets.iter())
+            .await
+    }
+
+    pub(crate) async fn recover_pending_stale_proofs_default(&self) -> Result<Amount> {
+        let unit = self.pockets.default_unit();
+
+        let recovered = self
+            .recover_pending_stale_proofs_in_slots(std::iter::once((
+                unit,
+                self.pockets.default_slot(),
+            )))
+            .await?;
+
+        Ok(recovered[unit])
+    }
+
+    async fn recover_pending_stale_proofs_in_slots<'a>(
+        &self,
+        slots: impl IntoIterator<Item = (&'a CurrencyUnit, &'a PocketSlot)>,
+    ) -> Result<BTreeMap<CurrencyUnit, Amount>> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
+
         // collect ys for pending transactions, so we don't recover proofs from open transactions
-        let pending_txs_ys: Vec<cashu::PublicKey> = self
+        let mut pending_txs_ys = BTreeMap::<CurrencyUnit, Vec<cashu::PublicKey>>::new();
+        for tx in self
             .tx_repo
             .list_txs()
             .await?
             .into_iter()
             .filter(tx_can_be_refreshed)
-            .flat_map(|tx| tx.ys)
-            .collect();
-        let recovered = self
-            .pockets
-            .default_slot()
-            .pocket
-            .recover_pending_stale_proofs(
-                &pending_txs_ys,
-                &infos,
-                self.client.clone(),
-                self.swap_config(),
-            )
-            .await?;
-        Ok(recovered)
+        {
+            pending_txs_ys.entry(tx.unit).or_default().extend(tx.ys);
+        }
+
+        let mut recovered = BTreeMap::new();
+        let mut first_error = None;
+        for (unit, slot) in slots {
+            // iterate by pocket and unit
+            let pending_ys = pending_txs_ys
+                .get(unit)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            match slot
+                .pocket
+                .recover_pending_stale_proofs(
+                    pending_ys,
+                    &infos,
+                    self.client.clone(),
+                    self.swap_config(),
+                )
+                .await
+            {
+                Ok(amount) => {
+                    if amount != Amount::ZERO {
+                        tracing::info!("Recovered pending stale proofs: {amount} {unit}");
+                    }
+                    recovered.insert(unit.clone(), amount);
+                }
+                Err(e) => {
+                    tracing::error!("Error recovering stale proofs for pocket {unit}: {e}");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(recovered), Err)
     }
 
     pub async fn retry_nostr_messages(&self) -> Result<usize> {
@@ -1541,13 +1634,20 @@ impl Wallet {
     }
 
     pub async fn clean_up_spent_proofs(&self) -> Result<usize> {
-        let cleaned_up = self
-            .pockets
-            .default_slot()
-            .pocket
-            .clean_up_spent_proofs(self.client.clone())
-            .await?;
-        Ok(cleaned_up)
+        let mut cleaned_up = 0;
+        let mut first_error = None;
+
+        for (unit, slot) in self.pockets.iter() {
+            match slot.pocket.clean_up_spent_proofs(self.client.clone()).await {
+                Ok(count) => cleaned_up += count,
+                Err(e) => {
+                    tracing::error!("Error cleaning up spent proofs for pocket {unit}: {e}");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(cleaned_up), Err)
     }
 
     pub async fn reclaim_foreign_mint_proofs(&self) -> Result<Amount> {
@@ -1752,8 +1852,11 @@ impl Wallet {
     pub async fn reclaim_tx(&self, tx_id: Uuid) -> Result<Amount> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
         self.refresh_tx(tx_id).await?;
+
         let tx = self.load_tx(tx_id).await?;
+        let slot = self.pockets.get(&tx.unit)?;
         let journaled = self.journaled_tx(&tx).await?;
+
         if tx.status == TransactionStatus::Settled
             && let Some(entries) = &journaled
             && let Some(amount) = reclaimed_amount(entries)
@@ -1761,7 +1864,7 @@ impl Wallet {
             if amount != Amount::ZERO {
                 self.record_reclaim(&tx, amount).await?;
             }
-            self.finish_reclaim(entries).await?;
+            self.finish_reclaim(slot, entries).await?;
             return Ok(amount);
         }
 
@@ -1769,7 +1872,11 @@ impl Wallet {
         if !util::tx_can_be_refreshed(&tx) {
             return Err(Error::TransactionCantBeReclaimed(tx_id));
         }
-        self.pockets.get(&tx.unit)?;
+
+        // Only Outgoing and Pending transactions can be reclaimed
+        if !util::tx_can_be_refreshed(&tx) {
+            return Err(Error::TransactionCantBeReclaimed(tx_id));
+        }
 
         // Reclaim proofs
         tracing::debug!("Reclaim Debit Transaction {tx_id}");
@@ -1781,12 +1888,10 @@ impl Wallet {
                 if !migrated || tx.payment_type == PaymentType::OnChain {
                     return Err(Error::TransactionCantBeReclaimed(tx_id));
                 }
-                self.reclaim_journaled(entries, &infos).await?
+                self.reclaim_journaled(&tx.unit, entries, &infos).await?
             }
             None => {
-                self.pockets
-                    .default_slot()
-                    .pocket
+                slot.pocket
                     .reclaim_proofs(&tx.ys, &infos, self.client.clone(), self.swap_config())
                     .await?
             }
@@ -1804,7 +1909,7 @@ impl Wallet {
             self.record_reclaim(&tx, amount).await?;
         }
         if let Some(entries) = &journaled {
-            self.finish_reclaim(entries).await?;
+            self.finish_reclaim(slot, entries).await?;
         }
 
         Ok(amount)
@@ -2161,11 +2266,24 @@ impl Wallet {
     }
 
     pub async fn refund_expired_exchanges(&self, tstamp: u64) -> Result<usize> {
-        self.pockets
-            .default_slot()
-            .pocket
-            .refund_expired_exchanges(tstamp, self.client_factory.as_ref())
-            .await
+        let mut refunded = 0;
+        let mut first_error = None;
+
+        for (unit, slot) in self.pockets.iter() {
+            match slot
+                .pocket
+                .refund_expired_exchanges(tstamp, self.client_factory.as_ref())
+                .await
+            {
+                Ok(count) => refunded += count,
+                Err(e) => {
+                    tracing::error!("Error refunding expired exchanges for pocket {unit}: {e}");
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+
+        first_error.map_or(Ok(refunded), Err)
     }
 
     async fn beta_url(&self, node_id: &NodeId) -> Result<url::Url> {

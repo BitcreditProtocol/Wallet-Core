@@ -234,6 +234,10 @@ pub mod tests {
                 qid: Uuid,
                 client: Arc<dyn ClowderMintConnector>,
             ) -> Result<ProtestResult>;
+            async fn has_commitment(
+                &self,
+                commitment_sig: bitcoin::secp256k1::schnorr::Signature,
+            ) -> Result<bool>;
             async fn protest_swap(
                 &self,
                 commitment_sig: bitcoin::secp256k1::schnorr::Signature,
