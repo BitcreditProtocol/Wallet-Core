@@ -4031,7 +4031,7 @@ async fn test_receive_token_v4_same_mint_success() {
 
     let token = Token::new_bitcr(
         to_mint_url(&mint_url),
-        proofs.into_iter().map(|p| p.into()).collect(),
+        proofs.into_iter().map(|p| p.try_into().unwrap()).collect(),
         Some("token memo".to_string()),
         CurrencyUnit::Sat,
     );
@@ -4097,7 +4097,7 @@ async fn test_receive_token_v5_same_mint_success() {
         BitcrTokenV5::new(
             NodeId::new(test_pub_key(), bitcoin::Network::Testnet),
             CurrencyUnit::Sat,
-            proofs.into_iter().map(|p| p.into()).collect(),
+            proofs.into_iter().map(|p| p.try_into().unwrap()).collect(),
         )
         .with_memo("token memo".to_string()),
     );
@@ -5397,10 +5397,7 @@ async fn test_offline_pay_by_token() {
     let token_proofs = token
         .proofs(&[substitute_info])
         .expect("returned token contains valid substitute proofs");
-    assert_eq!(
-        token_proofs.total_amount().unwrap(),
-        bitcoin::Amount::from_sat(send_amount.to_u64())
-    );
+    assert_eq!(token_proofs.total_amount().unwrap(), send_amount.to_u64());
     assert_eq!(token_proofs.len(), 1);
 }
 
@@ -5975,7 +5972,7 @@ impl MigrationCtx {
                         digest,
                         &fingerprints,
                         &hashes,
-                        &wallet_pk.into(),
+                        &wallet_pk,
                     );
                     SECP256K1
                         .verify_schnorr(
@@ -7536,7 +7533,7 @@ impl SwapFixture {
             core_tests::generate_random_ecash_proofs(&self.token_keyset, &[Amount::from(amount)]);
         Token::new_bitcr(
             to_mint_url(&self.substitute_url),
-            proofs.into_iter().map(|p| p.into()).collect(),
+            proofs.into_iter().map(|p| p.try_into().unwrap()).collect(),
             None,
             CurrencyUnit::Sat,
         )
@@ -9177,6 +9174,48 @@ async fn one_event_wallet() -> (
         .returning(|_, _| Ok(()));
     let stored = record_stored_payment_requests(&mut ctx);
     (wallet(ctx).await, stored)
+}
+
+#[tokio::test]
+async fn mint_without_an_amount_names_the_mint_minimum() {
+    for (configured, minimum) in [(1000, 2000), (3000, 3000)] {
+        assert_mint_without_an_amount_names(configured, minimum).await;
+    }
+}
+
+async fn assert_mint_without_an_amount_names(configured: u64, minimum: u64) {
+    let mut ctx = wallet_ctx();
+    let minimum = bitcoin::Amount::from_sat(minimum);
+    ctx.client
+        .expect_get_mint_onchain_config()
+        .times(1)
+        .returning(move || {
+            Ok(bcr_common::wire::mint::OnchainMintConfigResponse {
+                min_mint_threshold: bitcoin::Amount::from_sat(configured),
+                mint_quote_expiry_seconds: 0,
+                min_confirmations: 1,
+                reclaim_fee: bitcoin::Amount::ZERO,
+            })
+        });
+    ctx.client
+        .expect_get_mint_keysets()
+        .returning(|| Ok(vec![]));
+    ctx.pocket
+        .expect_mint_onchain()
+        .withf(move |amount, _, _| *amount == minimum)
+        .times(1)
+        .returning(|amount, _, _| {
+            Ok(bcr_wallet_core::types::MintSummary {
+                quote_id: Uuid::new_v4(),
+                amount,
+                address: "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0"
+                    .parse()
+                    .unwrap(),
+                expiry: 0,
+            })
+        });
+    let summary = wallet(ctx).await.read().await.mint(None).await.unwrap();
+    assert_eq!(summary.amount, minimum);
 }
 
 mod crash;

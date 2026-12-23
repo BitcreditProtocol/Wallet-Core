@@ -23,16 +23,16 @@ use bcr_common::{
     core::NodeId,
     ecash::{self, KeySet},
     wallet::{BitcrTokenV5, Token},
-    wire::clowder::{self as wire_clowder},
+    wire::{clowder as wire_clowder, mint as wire_mint},
 };
 use bcr_wallet_core::{
     SendSync,
     event::{ContactPaymentRequestPayload, EventEnvelope, PaymentRequestActionKind},
     types::{
-        MeltEstimation, PaymentRequest, PaymentRequestActionOrigin, PaymentRequestDirection,
-        PaymentRequestState, PaymentRequestTransition, PaymentRequestTransitionOutcome,
-        PaymentResultCallback, PaymentType, Transaction, TransactionFees, TransactionStatus,
-        WalletBeta,
+        MeltEstimation, MintQuote, PaymentRequest, PaymentRequestActionOrigin,
+        PaymentRequestDirection, PaymentRequestState, PaymentRequestTransition,
+        PaymentRequestTransitionOutcome, PaymentResultCallback, PaymentType, Transaction,
+        TransactionFees, TransactionStatus, WalletBeta,
     },
     util::to_mint_url,
 };
@@ -81,8 +81,15 @@ pub trait WalletApi: SendSync {
     async fn is_wallet_mint_offline(&self) -> Result<bool>;
     async fn mint_substitute(&self) -> Result<Option<wire_clowder::ConnectedMintResponse>>;
     async fn pay(&self, p_id: Uuid, tstamp: u64) -> Result<(Uuid, Option<Token>)>;
-    async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary>;
+    async fn mint(&self, amount: Option<bitcoin::Amount>) -> Result<MintSummary>;
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>>;
+    async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid>;
+    async fn mint_quotes(&self) -> Result<Vec<MintQuote>>;
+    async fn mint_quote_status(
+        &self,
+        quote_id: Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse>;
+    async fn mint_config(&self) -> Result<wire_mint::OnchainMintConfigResponse>;
     async fn check_pending_commitments(&self) -> Result<()>;
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult>;
     async fn protest_swap(
@@ -372,7 +379,10 @@ impl WalletApi for super::Wallet {
                     let mut token = BitcrTokenV5::new(
                         self.clowder_node_id(),
                         self.unit(),
-                        p.values().map(|p| p.to_owned().into()).collect(),
+                        p.values()
+                            .cloned()
+                            .map(ecash::Proof::try_from)
+                            .collect::<ecash::Result<_>>()?,
                     )
                     .with_mint_url(to_mint_url(self.client.mint_url()).to_string());
                     if let Some(ref m) = memo {
@@ -509,7 +519,11 @@ impl WalletApi for super::Wallet {
         }
     }
 
-    async fn mint(&self, amount: bitcoin::Amount) -> Result<MintSummary> {
+    async fn mint(&self, amount: Option<bitcoin::Amount>) -> Result<MintSummary> {
+        let amount = match amount {
+            Some(amount) => amount,
+            None => self.mint_config().await?.min_mint_threshold,
+        };
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
         let summary = self
             .pockets
@@ -522,7 +536,6 @@ impl WalletApi for super::Wallet {
 
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>> {
         let mut res = Vec::new();
-        let now = time::OffsetDateTime::now_utc();
         let pending_mints_result = self
             .pockets
             .default_slot()
@@ -531,32 +544,40 @@ impl WalletApi for super::Wallet {
             .await?;
 
         for (qid, mint_result) in pending_mints_result {
-            let tx = Transaction {
-                id: qid,
-                mint_url: to_mint_url(self.client.mint_url()),
-                fees: TransactionFees {
-                    swap: mint_result.fee, // when minting, we only accrue swap fees
-                    ..Default::default()
-                },
-                direction: TransactionDirection::Incoming,
-                memo: None,
-                status: TransactionStatus::Settled,
-                payment_type: PaymentType::OnChain,
-                tstamp: now.unix_timestamp() as u64,
-                unit: self.unit(),
-                ys: mint_result.ys,
-                amount: mint_result.amount,
-                quote_id: Some(qid),
-                payment_request_id: None,
-                btc_tx_id: None,
-                nostr_event_id: None,
-                contact_node_id: None,
-                linked_txs: vec![],
-            };
-            let tx_id = self.store_tx(tx).await?;
+            let tx_id = self.store_tx(self.mint_tx(qid, qid, mint_result)).await?;
             res.push(tx_id);
         }
         Ok(res)
+    }
+
+    async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid> {
+        let keysets_info = self.get_wallet_mint_keyset_infos().await?;
+        let reclaimed = self
+            .pockets
+            .default_slot()
+            .pocket
+            .reclaim_mint(quote_id, &keysets_info, self.client.clone())
+            .await?;
+        let tx = self.mint_tx(Uuid::new_v4(), quote_id, reclaimed);
+        self.store_tx(tx).await
+    }
+
+    async fn mint_quotes(&self) -> Result<Vec<MintQuote>> {
+        self.pockets.default_slot().pocket.mint_quotes().await
+    }
+
+    async fn mint_quote_status(
+        &self,
+        quote_id: Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse> {
+        Ok(self.client.get_mint_onchain_quote_status(quote_id).await?)
+    }
+
+    async fn mint_config(&self) -> Result<wire_mint::OnchainMintConfigResponse> {
+        let mut config = self.client.get_mint_onchain_config().await?;
+        let threshold = bitcoin::Amount::from_sat(crate::AppState::MINT_THRESHOLD_SAT);
+        config.min_mint_threshold = config.min_mint_threshold.max(threshold);
+        Ok(config)
     }
 
     async fn check_pending_commitments(&self) -> Result<()> {
@@ -1245,7 +1266,11 @@ impl WalletApi for super::Wallet {
                     BitcrTokenV5::new(
                         self.clowder_node_id(),
                         self.unit(),
-                        local_proofs.values().map(|p| p.to_owned().into()).collect()
+                        local_proofs
+                            .values()
+                            .cloned()
+                            .map(ecash::Proof::try_from)
+                            .collect::<ecash::Result<_>>()?
                     )
                     .with_mint_url(to_mint_url(self.client.mint_url()).to_string())
                 )
@@ -1309,7 +1334,10 @@ impl WalletApi for super::Wallet {
             let mut token = BitcrTokenV5::new(
                 substitute_clowder_node_id,
                 self.unit(),
-                proofs.into_iter().map(|p| p.into()).collect(),
+                proofs
+                    .into_iter()
+                    .map(ecash::Proof::try_from)
+                    .collect::<ecash::Result<_>>()?,
             )
             .with_mint_url(to_mint_url(&substitute.mint).to_string());
             if let Some(ref m) = memo {

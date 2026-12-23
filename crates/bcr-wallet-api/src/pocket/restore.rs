@@ -10,6 +10,7 @@ use std::{collections::HashMap, ops::AddAssign, sync::Arc};
 
 // as recommended by NUT13
 const EMPTY_RESPONSES_BEFORE_ABORT: usize = 3;
+const EMPTY_RESPONSES_BEFORE_ABORT_MINTABLE: usize = 64;
 const BATCH_SIZE: u32 = 100;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -34,13 +35,19 @@ impl AddAssign for RestoreSummary {
 pub async fn restore_keysetid(
     seed: &Seed,
     kid: ecash::Id,
+    mintable: bool,
     client: &Arc<dyn ClowderMintConnector>,
     db: &dyn PocketRepository,
 ) -> Result<RestoreSummary> {
+    let max_empty = if mintable {
+        EMPTY_RESPONSES_BEFORE_ABORT_MINTABLE
+    } else {
+        EMPTY_RESPONSES_BEFORE_ABORT
+    };
     let mut zero_response_counter = 0;
     let mut total = RestoreSummary::default();
     let mut cursor = 0; // always start at 0 for restore
-    while zero_response_counter < EMPTY_RESPONSES_BEFORE_ABORT {
+    while zero_response_counter < max_empty {
         let batch = restore_batch(seed, kid, client, db, cursor, BATCH_SIZE).await?;
         cursor += BATCH_SIZE;
         if batch.signed() == 0 {
@@ -54,16 +61,19 @@ pub async fn restore_keysetid(
     Ok(total)
 }
 
-fn unblind_verified(
+pub(super) fn unblind_verified(
     keyset: &ecash::KeySet,
     premint: &cdk00::PreMint,
     signature: cashu::BlindSignature,
 ) -> ECashSignatureResult<cdk00::Proof> {
     let key = keyset
         .keys
-        .amount_key(signature.amount)
+        .get(&signature.amount.to_u64())
         .ok_or(ECashSignatureError::NoKeyForAmount(signature.amount))?;
-    signature.verify_dleq(key, premint.blinded_message.blinded_secret)?;
+    signature.verify_dleq(
+        cashu::PublicKey::from(*key),
+        premint.blinded_message.blinded_secret,
+    )?;
     unblind_ecash_signature(keyset, premint.clone(), signature)
 }
 
@@ -423,10 +433,57 @@ mod tests {
             .times(EMPTY_RESPONSES_BEFORE_ABORT)
             .returning(move |_| Ok(vec![]));
         let arc_client: Arc<dyn ClowderMintConnector> = Arc::new(client);
-        let total_restored = restore_keysetid(&seed, mintkeyset.id, &arc_client, &db)
+        let total_restored = restore_keysetid(&seed, mintkeyset.id, false, &arc_client, &db)
             .await
             .unwrap();
         assert_eq!(total_restored, restored(BATCH_SIZE as usize));
+    }
+
+    #[tokio::test]
+    async fn restore_keysetid_reaches_a_paid_quote_behind_many_unpaid_ones() {
+        const UNPAID_BATCHES: usize = 40;
+        let (_, mintkeyset) = core_tests::generate_random_ecash_keyset();
+        let keyset = bcr_wallet_core::util::to_keyset(&mintkeyset, None);
+        let kid = mintkeyset.id;
+        let mut client = MockClowderMintConnector::new();
+        client
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(keyset.clone()));
+        client
+            .expect_post_restore()
+            .times(UNPAID_BATCHES)
+            .returning(|_| Ok(vec![]));
+        client
+            .expect_post_restore()
+            .times(1)
+            .returning(move |request| {
+                let output = request.outputs[0].clone();
+                let signature = sign_restored_output(&mintkeyset, &output);
+                Ok(vec![(output, signature)])
+            });
+        client.expect_post_restore().returning(|_| Ok(vec![]));
+        client.expect_post_check_state().returning(|request| {
+            Ok(request
+                .ys
+                .iter()
+                .map(|y| cdk07::ProofState {
+                    state: cdk07::State::Unspent,
+                    y: *y,
+                    witness: None,
+                })
+                .collect())
+        });
+        let mut db = MockPocketRepository::new();
+        db.expect_store_new()
+            .times(1)
+            .returning(|p| Ok(p.y().unwrap()));
+        db.expect_advance_counter_to().returning(|_, _| Ok(()));
+
+        let arc_client: Arc<dyn ClowderMintConnector> = Arc::new(client);
+        let total = restore_keysetid(&zero_seed(), kid, true, &arc_client, &db)
+            .await
+            .unwrap();
+        assert_eq!(total, restored(1));
     }
 
     #[tokio::test]
@@ -488,7 +545,7 @@ mod tests {
             .times(EMPTY_RESPONSES_BEFORE_ABORT)
             .returning(move |_| Ok(vec![]));
         let arc_client: Arc<dyn ClowderMintConnector> = Arc::new(client);
-        let total_restored = restore_keysetid(&seed, mintkeyset.id, &arc_client, &db)
+        let total_restored = restore_keysetid(&seed, mintkeyset.id, false, &arc_client, &db)
             .await
             .unwrap();
         assert_eq!(total_restored, restored(BATCH_SIZE as usize));
@@ -555,7 +612,7 @@ mod tests {
             .returning(move |_| Ok(vec![]));
         //
         let arc_client: Arc<dyn ClowderMintConnector> = Arc::new(client);
-        let total_restored = restore_keysetid(&seed, mintkeyset.id, &arc_client, &db)
+        let total_restored = restore_keysetid(&seed, mintkeyset.id, false, &arc_client, &db)
             .await
             .unwrap();
         assert_eq!(total_restored, restored((BATCH_SIZE / 3) as usize));
@@ -770,7 +827,7 @@ mod tests {
             .returning(|_, _| Ok(()));
 
         let client: Arc<dyn ClowderMintConnector> = Arc::new(client);
-        let summary = restore_keysetid(&zero_seed(), kid, &client, &db)
+        let summary = restore_keysetid(&zero_seed(), kid, false, &client, &db)
             .await
             .unwrap();
         assert_eq!(
@@ -783,6 +840,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn restore_finds_funds_behind_unpaid_mint_quotes() {
+        const UNPAID_QUOTES: usize = 20;
+        let (_, mintkeyset) = core_tests::generate_random_ecash_keyset();
+        let kid = mintkeyset.id;
+        let denominations = mintkeyset.keys.len();
+        let gap = (UNPAID_QUOTES * denominations).div_ceil(BATCH_SIZE as usize);
+        let keyset = bcr_wallet_core::util::to_keyset(&mintkeyset, None);
+        let mut client = MockClowderMintConnector::new();
+        client
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(keyset.clone()));
+        client
+            .expect_post_restore()
+            .times(gap)
+            .returning(|_| Ok(vec![]));
+        client
+            .expect_post_restore()
+            .times(1)
+            .returning(move |request| Ok(sign_all(&mintkeyset, request.outputs)));
+        client
+            .expect_post_restore()
+            .times(EMPTY_RESPONSES_BEFORE_ABORT_MINTABLE)
+            .returning(|_| Ok(vec![]));
+        mock_check_state(&mut client, all_unspent);
+        let mut db = MockPocketRepository::new();
+        db.expect_store_new().returning(|p| Ok(p.y().unwrap()));
+        db.expect_advance_counter_to().returning(|_, _| Ok(()));
+
+        let client: Arc<dyn ClowderMintConnector> = Arc::new(client);
+        let summary = restore_keysetid(&zero_seed(), kid, true, &client, &db)
+            .await
+            .unwrap();
+        assert_eq!(summary, restored(BATCH_SIZE as usize));
+    }
+
+    #[tokio::test]
     async fn restore_keysetid_unrequested_outputs_do_not_extend_scan() {
         let (kid, mut client) = mock_restore(|keyset, _| unrequested_output(keyset));
         client
@@ -792,7 +885,7 @@ mod tests {
         let db = MockPocketRepository::new();
 
         let client: Arc<dyn ClowderMintConnector> = Arc::new(client);
-        let summary = restore_keysetid(&zero_seed(), kid, &client, &db)
+        let summary = restore_keysetid(&zero_seed(), kid, false, &client, &db)
             .await
             .unwrap();
         assert_eq!(summary, RestoreSummary::default());

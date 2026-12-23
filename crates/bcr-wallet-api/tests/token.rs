@@ -23,7 +23,7 @@ fn test_is_valid_token_errors_on_oversized_raw_input_that_reencodes_small() {
 
     let token = Token::new_bitcr(
         bcr_wallet_core::util::to_mint_url(&mint_url),
-        proofs.into_iter().map(|p| p.into()).collect(),
+        proofs.into_iter().map(|p| p.try_into().unwrap()).collect(),
         Some("small token".to_string()),
         CurrencyUnit::Sat,
     );
@@ -53,7 +53,7 @@ fn test_is_valid_token_errors_on_duplicate_proofs() {
 
     let token = Token::new_bitcr(
         bcr_wallet_core::util::to_mint_url(&mint_url),
-        vec![proof.clone().into(), proof.into()],
+        vec![proof.clone().try_into().unwrap(), proof.try_into().unwrap()],
         Some("duplicate token".to_string()),
         CurrencyUnit::Sat,
     );

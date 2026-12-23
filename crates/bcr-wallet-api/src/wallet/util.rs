@@ -116,7 +116,7 @@ pub fn build_offline_exchange_request(
     Ok(OfflineExchangeRequest {
         fingerprints,
         hashes,
-        wallet_pk,
+        wallet_pk: *wallet_pk,
         wallet_signature,
     })
 }
@@ -145,7 +145,7 @@ pub async fn post_offline_exchange(
         .post_offline_exchange(
             request.fingerprints,
             request.hashes,
-            *request.wallet_pk,
+            request.wallet_pk,
             request.wallet_signature,
             substitute_clowder_id,
         )

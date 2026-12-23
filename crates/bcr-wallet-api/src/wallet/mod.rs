@@ -238,6 +238,36 @@ impl Wallet {
         self.events.emit(&self.id, kind);
     }
 
+    fn mint_tx(
+        &self,
+        id: Uuid,
+        qid: Uuid,
+        minted: crate::pocket::unit::CheckPendingMintResult,
+    ) -> Transaction {
+        Transaction {
+            id,
+            mint_url: to_mint_url(self.client.mint_url()),
+            fees: TransactionFees {
+                swap: minted.fee, // when minting, we only accrue swap fees
+                ..Default::default()
+            },
+            direction: TransactionDirection::Incoming,
+            memo: None,
+            status: TransactionStatus::Settled,
+            payment_type: PaymentType::OnChain,
+            tstamp: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
+            unit: self.unit(),
+            ys: minted.ys,
+            amount: minted.amount,
+            quote_id: Some(qid),
+            payment_request_id: None,
+            btc_tx_id: None,
+            nostr_event_id: None,
+            contact_node_id: None,
+            linked_txs: vec![],
+        }
+    }
+
     async fn store_tx(&self, tx: Transaction) -> Result<Uuid> {
         let kind = match tx.direction {
             TransactionDirection::Incoming => WalletEventKind::PaymentReceived,
@@ -1814,7 +1844,10 @@ impl Wallet {
             BitcrTokenV5::new(
                 NodeId::new(mint.clowder_id, self.network()),
                 self.unit(),
-                proofs.into_iter().map(|p| p.into()).collect(),
+                proofs
+                    .into_iter()
+                    .map(ecash::Proof::try_from)
+                    .collect::<ecash::Result<_>>()?,
             )
             .with_mint_url(to_mint_url(&mint.url).to_string())
             .with_memo(format!("Reclaimed Foreign Mint Funds from {}", mint.url)),
