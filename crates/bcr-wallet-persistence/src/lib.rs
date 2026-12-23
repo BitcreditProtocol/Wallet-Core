@@ -250,6 +250,10 @@ pub trait MintMeltRepository: SendSync {
     async fn load_mint(&self, qid: Uuid) -> Result<MintRecord>;
     async fn list_mints(&self) -> Result<Vec<Uuid>>;
     async fn delete_mint(&self, qid: Uuid) -> Result<()>;
+    // mint reclaim
+    async fn store_reclaim(&self, qid: Uuid, premints: cdk00::PreMintSecrets) -> Result<()>;
+    async fn load_reclaim(&self, qid: Uuid) -> Result<Option<cdk00::PreMintSecrets>>;
+    async fn delete_reclaim(&self, qid: Uuid) -> Result<()>;
     // melt commitment
     async fn store_melt_commitment(&self, record: MeltCommitmentRecord) -> Result<()>;
     async fn load_melt_commitment(&self, quote_id: Uuid) -> Result<MeltCommitmentRecord>;

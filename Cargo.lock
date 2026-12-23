@@ -358,8 +358,8 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bcr-common"
-version = "0.13.0-rc1"
-source = "git+https://github.com/BitcreditProtocol/bcr-common.git?rev=f7299f3#f7299f3765c33cc9eac9e452b8179a1cb2d699f3"
+version = "0.14.0"
+source = "git+https://github.com/BitcreditProtocol/bcr-common.git?rev=234a2a328b6abf63d426830511f112030b37d666#234a2a328b6abf63d426830511f112030b37d666"
 dependencies = [
  "bip39 3.0.0",
  "bitcoin",
@@ -371,6 +371,7 @@ dependencies = [
  "nostr",
  "rand 0.8.8",
  "reqwest 0.13.5",
+ "rust_decimal",
  "secp256k1 0.29.100",
  "serde",
  "serde_json",
@@ -3645,6 +3646,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rust_decimal"
+version = "1.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7653272e75dcac41dc199fbea6f5797633994fafd339943c06c9af16bf29cd3a"
+dependencies = [
+ "arrayvec",
+ "borsh",
+ "bytes",
+ "num-traits",
+ "rand 0.8.8",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4903,6 +4921,7 @@ checksum = "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c"
 dependencies = [
  "cfg-if",
  "rustversion",
+ "serde",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
 ]

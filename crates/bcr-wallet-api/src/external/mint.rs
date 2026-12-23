@@ -106,7 +106,11 @@ async fn post_swap_commitment_inner(
     let (committed_content, commitment) = client
         .commit_swap(
             fingerprints,
-            outputs.clone().into_iter().map(|o| o.into()).collect(),
+            outputs
+                .iter()
+                .cloned()
+                .map(ecash::BlindedMessage::try_from)
+                .collect::<ecash::Result<_>>()?,
             expiry,
             wallet_pk,
             alpha_pk,
@@ -298,6 +302,15 @@ pub trait ClowderMintConnector: SendSync + std::fmt::Debug {
         &self,
         req: wire_mint::OnchainMintRequest,
     ) -> Result<wire_mint::OnchainMintResponse>;
+    async fn post_mint_onchain_reclaim(
+        &self,
+        req: wire_mint::OnchainMintReclaimRequest,
+    ) -> Result<wire_mint::OnchainMintResponse>;
+    async fn get_mint_onchain_quote_status(
+        &self,
+        qid: uuid::Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse>;
+    async fn get_mint_onchain_config(&self) -> Result<wire_mint::OnchainMintConfigResponse>;
     async fn post_protest_mint(
         &self,
         req: &wire_mint::MintProtestRequest,
@@ -329,6 +342,16 @@ impl KeysetCache {
         }
         Ok(keyset)
     }
+}
+
+async fn get_json<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    url: std::result::Result<url::Url, url::ParseError>,
+) -> Result<T> {
+    let url = url.expect("mint url error");
+    debug!("HTTP call to {url}");
+    let res = client.get(url).send().await?;
+    Ok(res.error_for_status()?.json().await?)
 }
 
 #[derive(Debug, Clone)]
@@ -465,12 +488,10 @@ impl ClowderMintConnector for HttpClientExt {
         mint_pk: secp256k1::PublicKey,
     ) -> MintResult<Vec<Proof>> {
         debug!("Clowder client call to post_offline_exchange");
-        let wallet_pk = cashu::PublicKey::from_slice(&wallet_pubkey.serialize())
-            .map_err(|e| MintError::Internal(e.to_string()))?;
         let response = timed(
             self.request_timeout,
             self.main
-                .exchange_offline(proofs, locks, wallet_pk, wallet_signature, mint_pk),
+                .exchange_offline(proofs, locks, wallet_pubkey, wallet_signature, mint_pk),
         )
         .await?;
         Ok(response.0)
@@ -493,7 +514,7 @@ impl ClowderMintConnector for HttpClientExt {
     async fn get_clowder_id(&self) -> MintResult<secp256k1::PublicKey> {
         debug!("Clowder client call to get_clowder_id");
         let response = timed(self.request_timeout, self.main.get_info()).await?;
-        Ok(*response.node_id)
+        Ok(response.node_id)
     }
 
     async fn post_clowder_path(
@@ -536,8 +557,14 @@ impl ClowderMintConnector for HttpClientExt {
         let signatures = timed(
             self.request_timeout,
             self.main.swap(
-                inputs.into_iter().map(Into::into).collect(),
-                outputs.into_iter().map(Into::into).collect(),
+                inputs
+                    .into_iter()
+                    .map(ecash::Proof::try_from)
+                    .collect::<ecash::Result<_>>()?,
+                outputs
+                    .into_iter()
+                    .map(ecash::BlindedMessage::try_from)
+                    .collect::<ecash::Result<_>>()?,
                 commitment,
             ),
         )
@@ -706,6 +733,33 @@ impl ClowderMintConnector for HttpClientExt {
         }
     }
 
+    async fn post_mint_onchain_reclaim(
+        &self,
+        req: wire_mint::OnchainMintReclaimRequest,
+    ) -> Result<wire_mint::OnchainMintResponse> {
+        let url = self
+            .mint_url()
+            .join(TreasuryEp::MINT_ONCHAIN_RECLAIM_V1_EXT)
+            .expect("mint_onchain_reclaim url error");
+        debug!("HTTP call to mint_onchain_reclaim on {url}");
+
+        let res = self.secondary.post(url).json(&req).send().await?;
+        Ok(res.error_for_status()?.json().await?)
+    }
+
+    async fn get_mint_onchain_quote_status(
+        &self,
+        qid: uuid::Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse> {
+        let path = TreasuryEp::MINTQUOTE_ONCHAIN_STATUS_V1_EXT.replace("{qid}", &qid.to_string());
+        get_json(&self.secondary, self.mint_url().join(&path)).await
+    }
+
+    async fn get_mint_onchain_config(&self) -> Result<wire_mint::OnchainMintConfigResponse> {
+        let url = self.mint_url().join(TreasuryEp::MINT_ONCHAIN_CONFIG_V1_EXT);
+        get_json(&self.secondary, url).await
+    }
+
     async fn post_protest_mint(
         &self,
         req: &wire_mint::MintProtestRequest,
@@ -860,12 +914,10 @@ impl ClowderMintConnector for SentinelClient {
         mint_pk: secp256k1::PublicKey,
     ) -> MintResult<Vec<Proof>> {
         debug!("Clowder client call to post_offline_exchange on sentinel");
-        let wallet_pk = cashu::PublicKey::from_slice(&wallet_pubkey.serialize())
-            .map_err(|e| MintError::Internal(e.to_string()))?;
         let response = timed(
             self.request_timeout,
             self.main
-                .exchange_offline(proofs, locks, wallet_pk, wallet_signature, mint_pk),
+                .exchange_offline(proofs, locks, wallet_pubkey, wallet_signature, mint_pk),
         )
         .await?;
         Ok(response.0)
@@ -888,7 +940,7 @@ impl ClowderMintConnector for SentinelClient {
     async fn get_clowder_id(&self) -> MintResult<secp256k1::PublicKey> {
         debug!("Clowder client call to get_clowder_id on sentinel");
         let response = timed(self.request_timeout, self.main.get_info()).await?;
-        Ok(*response.node_id)
+        Ok(response.node_id)
     }
 
     async fn post_clowder_path(
@@ -933,8 +985,14 @@ impl ClowderMintConnector for SentinelClient {
         let signatures = timed(
             self.request_timeout,
             self.main.swap(
-                inputs.into_iter().map(Into::into).collect(),
-                outputs.into_iter().map(Into::into).collect(),
+                inputs
+                    .into_iter()
+                    .map(ecash::Proof::try_from)
+                    .collect::<ecash::Result<_>>()?,
+                outputs
+                    .into_iter()
+                    .map(ecash::BlindedMessage::try_from)
+                    .collect::<ecash::Result<_>>()?,
                 commitment,
             ),
         )
@@ -1100,6 +1158,33 @@ impl ClowderMintConnector for SentinelClient {
                 Err(err.into())
             }
         }
+    }
+
+    async fn post_mint_onchain_reclaim(
+        &self,
+        req: wire_mint::OnchainMintReclaimRequest,
+    ) -> Result<wire_mint::OnchainMintResponse> {
+        let url = self
+            .mint_url()
+            .join(TreasuryEp::MINT_ONCHAIN_RECLAIM_V1_EXT)
+            .expect("mint_onchain_reclaim url error");
+        debug!("HTTP call to mint_onchain_reclaim on {url}");
+
+        let res = self.secondary.post(url).json(&req).send().await?;
+        Ok(res.error_for_status()?.json().await?)
+    }
+
+    async fn get_mint_onchain_quote_status(
+        &self,
+        qid: uuid::Uuid,
+    ) -> Result<wire_mint::OnchainMintQuoteStatusResponse> {
+        let path = TreasuryEp::MINTQUOTE_ONCHAIN_STATUS_V1_EXT.replace("{qid}", &qid.to_string());
+        get_json(&self.secondary, self.mint_url().join(&path)).await
+    }
+
+    async fn get_mint_onchain_config(&self) -> Result<wire_mint::OnchainMintConfigResponse> {
+        let url = self.mint_url().join(TreasuryEp::MINT_ONCHAIN_CONFIG_V1_EXT);
+        get_json(&self.secondary, url).await
     }
 
     async fn post_protest_mint(

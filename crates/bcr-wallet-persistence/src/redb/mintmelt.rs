@@ -248,12 +248,14 @@ pub struct MintMeltDB {
     melt_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
     mint_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
     melt_commitment_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
+    reclaim_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
 }
 
 impl MintMeltDB {
     const MELT_BASE_DB_NAME: &'static str = "melts";
     const MINT_BASE_DB_NAME: &'static str = "mints";
     const MELT_COMMITMENT_BASE_DB_NAME: &'static str = "melt_commitments";
+    const RECLAIM_BASE_DB_NAME: &'static str = "mint_reclaims";
 
     pub(super) fn melt_table_name(wallet_id: &str, unit: &CurrencyUnit) -> String {
         format!("{wallet_id}_{unit}_{}", Self::MELT_BASE_DB_NAME)
@@ -280,6 +282,9 @@ impl MintMeltDB {
             Box::leak(Self::mint_table_name(wallet_id, unit).into_boxed_str());
         let melt_commitment_name: &'static str =
             Box::leak(Self::melt_commitment_table_name(wallet_id, unit).into_boxed_str());
+        let reclaim_name: &'static str = Box::leak(
+            format!("{wallet_id}_{unit}_{}", Self::RECLAIM_BASE_DB_NAME).into_boxed_str(),
+        );
         let melt_table = TableDefinition::new(melt_name);
         let mint_table = TableDefinition::new(mint_name);
         let melt_commitment_table = TableDefinition::new(melt_commitment_name);
@@ -289,6 +294,7 @@ impl MintMeltDB {
             melt_table,
             mint_table,
             melt_commitment_table,
+            reclaim_table: TableDefinition::new(reclaim_name),
         })
     }
 
@@ -527,6 +533,7 @@ impl MintMeltDB {
         mint_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
         melt_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
         melt_commitment_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
+        reclaim_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
     ) -> Result<()> {
         let write_txn = db.begin_write()?;
 
@@ -541,6 +548,10 @@ impl MintMeltDB {
 
             if write_txn.open_table(melt_commitment_table).is_ok() {
                 write_txn.delete_table(melt_commitment_table)?;
+            }
+
+            if write_txn.open_table(reclaim_table).is_ok() {
+                write_txn.delete_table(reclaim_table)?;
             }
         }
 
@@ -638,6 +649,31 @@ impl MintMeltRepository for MintMeltDB {
         spawn_blocking(move || Self::delete_mint_sync(db_clone, table, qid)).await??;
         Ok(())
     }
+    // mint reclaim
+    async fn store_reclaim(&self, qid: Uuid, premints: cdk00::PreMintSecrets) -> Result<()> {
+        let db_clone = self.db.clone();
+        let table = self.reclaim_table;
+        let keys = self.keys;
+        let entry = convert_melt_entry_from(qid.to_string(), Some(premints));
+        spawn_blocking(move || Self::store_melt_sync(db_clone, table, keys, entry)).await??;
+        Ok(())
+    }
+
+    async fn load_reclaim(&self, qid: Uuid) -> Result<Option<cdk00::PreMintSecrets>> {
+        let db_clone = self.db.clone();
+        let table = self.reclaim_table;
+        let keys = self.keys;
+        let entry =
+            spawn_blocking(move || Self::load_melt_sync(db_clone, table, keys, qid.to_string()))
+                .await??;
+        Ok(entry.and_then(|entry| convert_melt_entry_to(entry).1))
+    }
+
+    async fn delete_reclaim(&self, qid: Uuid) -> Result<()> {
+        let db_clone = self.db.clone();
+        let table = self.reclaim_table;
+        spawn_blocking(move || Self::delete_melt_sync(db_clone, table, qid.to_string())).await?
+    }
     // melt commitment
     async fn store_melt_commitment(&self, record: crate::MeltCommitmentRecord) -> Result<()> {
         let db_clone = self.db.clone();
@@ -675,8 +711,15 @@ impl MintMeltRepository for MintMeltDB {
         let mint_table = self.mint_table;
         let melt_table = self.melt_table;
         let melt_commitment_table = self.melt_commitment_table;
+        let reclaim_table = self.reclaim_table;
         spawn_blocking(move || {
-            Self::delete_repo(db_clone, mint_table, melt_table, melt_commitment_table)
+            Self::delete_repo(
+                db_clone,
+                mint_table,
+                melt_table,
+                melt_commitment_table,
+                reclaim_table,
+            )
         })
         .await?
     }
@@ -717,6 +760,29 @@ mod tests {
                 .expect("can create in-memory redb"),
         );
         MintMeltDB::new(db, wallet_id, &unit, test_keys()).expect("can create MintMeltDB")
+    }
+
+    #[tokio::test]
+    async fn test_store_load_delete_reclaim() {
+        let repo = get_db(&wallet_id(), CurrencyUnit::Sat);
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let keyset = bcr_wallet_core::util::to_keyset(&keyset, None);
+        let premint = cdk00::PreMintSecrets::random(
+            keyset.id.into(),
+            Amount::from(24u64),
+            &SplitTarget::None,
+            &bcr_wallet_core::util::to_fee_and_amounts(&keyset),
+        )
+        .unwrap();
+        let qid = Uuid::new_v4();
+        assert!(repo.load_reclaim(qid).await.unwrap().is_none());
+        repo.store_reclaim(qid, premint.clone()).await.unwrap();
+        let loaded = repo.load_reclaim(qid).await.unwrap().unwrap();
+        assert_eq!(loaded.keyset_id, premint.keyset_id);
+        assert_eq!(loaded.secrets(), premint.secrets());
+        assert!(repo.list_melts().await.unwrap().is_empty());
+        repo.delete_reclaim(qid).await.unwrap();
+        assert!(repo.load_reclaim(qid).await.unwrap().is_none());
     }
 
     // melt

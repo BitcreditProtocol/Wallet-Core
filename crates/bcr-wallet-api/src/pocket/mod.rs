@@ -788,7 +788,10 @@ pub(crate) async fn post_swap_protest(
     let wallet_signature = sign_content_b64(&record.body_content, &ephemeral_keypair)?;
     let request = wire_swap::SwapProtestRequest {
         alpha_id: beta.alpha_id(),
-        proofs: proofs.into_iter().map(Into::into).collect(),
+        proofs: proofs
+            .into_iter()
+            .map(ecash::Proof::try_from)
+            .collect::<ecash::Result<_>>()?,
         content: record.body_content.clone(),
         commitment: record.commitment,
         wallet_signature,

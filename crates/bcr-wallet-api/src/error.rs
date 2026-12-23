@@ -38,6 +38,8 @@ pub enum Error {
     Cdk14(#[from] cashu::nut14::Error),
     #[error("cashu::amount: {0}")]
     CdkAmount(#[from] cashu::amount::Error),
+    #[error("ecash: {0}")]
+    Ecash(#[from] ecash::Error),
     #[error("cashu::dhke: {0}")]
     CdkDhke(#[from] cashu::dhke::Error),
     #[error("Invalid Split Target - only Value supported")]
