@@ -262,6 +262,7 @@ impl WalletApi for super::Wallet {
         description: Option<String>,
     ) -> Result<PaymentSummary> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
+        let credit_fee_ppk = self.client.get_credit_exchange_fee_ppk().await?;
 
         let m_summary = self
             .pockets
@@ -272,6 +273,7 @@ impl WalletApi for super::Wallet {
                 amount.to_sat(),
                 network_fee.to_sat(),
                 melt_fee.to_sat(),
+                credit_fee_ppk,
                 &infos,
                 self.client.clone(),
                 self.swap_config(),
@@ -697,6 +699,7 @@ impl WalletApi for super::Wallet {
     async fn protest_melt(&self, quote_id: Uuid) -> Result<WalletProtestResult> {
         let MeltProtestResult {
             base: ProtestResult { status, result },
+            fees,
             txid,
         } = self
             .pockets
@@ -719,7 +722,7 @@ impl WalletApi for super::Wallet {
             let tx = Transaction {
                 id: Uuid::new_v4(),
                 mint_url: to_mint_url(self.client.mint_url()),
-                fees: TransactionFees::default(),
+                fees,
                 direction: TransactionDirection::Outgoing,
                 memo: Some("Melt protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,

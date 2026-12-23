@@ -18,7 +18,7 @@ strip = "debuginfo"
 
 [workspace.dependencies]
 async-trait = {version = "0.1"}
-bcr-common = {git = "https://github.com/BitcreditProtocol/bcr-common.git",  rev= "234a2a328b6abf63d426830511f112030b37d666", features = ["webpki-roots"]}
+bcr-common = {git = "https://github.com/BitcreditProtocol/bcr-common.git", rev = "1bfaadbf39c522396317bd4bec96946fcfdc34fa", features = ["webpki-roots"]}
 bcr-wallet-core = {path = "./crates/bcr-wallet-core"}
 bcr-wallet-api = {path = "./crates/bcr-wallet-api"}
 bcr-wallet-push = {path = "./crates/bcr-wallet-push"}

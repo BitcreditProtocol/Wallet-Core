@@ -9,7 +9,7 @@ use bcr_common::{
         self, Amount, CurrencyUnit, ProofsMethods, amount::SplitTarget, nut00 as cdk00,
         nut01 as cdk01, nut07 as cdk07,
     },
-    core::swap::wallet::prepare_swap,
+    core::{maturity::is_matured, swap::wallet::prepare_swap},
     ecash::{self, KeySet, KeySetInfo},
     wire::{
         attestation as wire_attestation, common::ProtestOutcome, keys as wire_keys,
@@ -195,6 +195,7 @@ enum SendPlan {
         inputs: Vec<cdk01::PublicKey>,
         target: Amount,
         estimated_fee: Amount,
+        debit_first: bool,
     },
 }
 
@@ -917,6 +918,7 @@ async fn swap_proofs_to_target(
     keysets_info: &HashMap<ecash::Id, KeySetInfo>,
     keysets: HashMap<ecash::Id, KeySet>,
     target_amount: Amount,
+    debit_first: bool,
     seed: &Seed,
     db: &dyn PocketRepository,
     client: &Arc<dyn ClowderMintConnector>,
@@ -924,13 +926,7 @@ async fn swap_proofs_to_target(
     beta: &dyn BetaProvider,
     in_flight: &InFlight,
 ) -> Result<HashMap<cdk01::PublicKey, cdk00::Proof>> {
-    let keysets_info: HashMap<cashu::Id, KeySetInfo> = keysets_info
-        .iter()
-        .map(|(id, info)| ((*id).into(), info.clone()))
-        .collect();
-    let swap_plan: BTreeMap<_, _> = prepare_swap(&swap_proofs, &keysets_info)?
-        .into_iter()
-        .collect();
+    let swap_plan = payment_order(&swap_proofs, keysets_info, debit_first)?;
     tracing::debug!("Swapping Proof to Target {target_amount}, {swap_plan:?}");
 
     let attestation = beta.attest(&swap_proofs).await?;
@@ -1046,6 +1042,25 @@ fn collect_keyset_infos_from_proofs<'it, 'a>(
     Ok(infos)
 }
 
+/// What a swap of `proofs` leaves per keyset, in the order the payment is taken from them.
+pub(crate) fn payment_order(
+    proofs: &[cdk00::Proof],
+    keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+    debit_first: bool,
+) -> Result<Vec<(cashu::Id, Amount)>> {
+    let kinfos: HashMap<cashu::Id, KeySetInfo> = keysets_info
+        .iter()
+        .map(|(id, info)| ((*id).into(), info.clone()))
+        .collect();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
+    let mut order: Vec<_> = prepare_swap(proofs, &kinfos)?.into_iter().collect();
+    order.sort_by_key(|(kid, _)| {
+        let credit = debit_first && !is_matured(kinfos[kid].final_expiry, now);
+        (credit, *kid)
+    });
+    Ok(order)
+}
+
 /// Takes up to `amount` from `remaining_payment` and returns what was taken.
 pub(crate) fn take_payment_target(
     amount: Amount,
@@ -1130,6 +1145,7 @@ async fn send_proofs(
             inputs,
             target,
             estimated_fee,
+            debit_first,
         } => {
             tracing::debug!(
                 "Send Proof for {target_amount} - swapping with target {target} and {estimated_fee} fee"
@@ -1149,6 +1165,7 @@ async fn send_proofs(
                 keysets_info,
                 keysets,
                 target,
+                debit_first,
                 seed,
                 db,
                 client,
@@ -1602,6 +1619,7 @@ mod tests {
             &k_infos,
             keysets,
             target,
+            false,
             &seed,
             &mockdb,
             &arc_client,
@@ -1780,6 +1798,7 @@ mod tests {
                 inputs: vec![swap_y],
                 target: Amount::from(13),
                 estimated_fee: Amount::from(0),
+                debit_first: false,
             },
             &k_infos,
             Amount::from(13),
@@ -1899,6 +1918,7 @@ mod tests {
                 inputs: swap_ys,
                 target: Amount::from(788),
                 estimated_fee: Amount::from(0),
+                debit_first: false,
             },
             &k_infos,
             Amount::from(788),
@@ -1984,6 +2004,7 @@ mod tests {
                 inputs: vec![swap_y],
                 target: Amount::from(13),
                 estimated_fee: Amount::from(1),
+                debit_first: false,
             },
             &k_infos,
             Amount::from(13),
@@ -2106,6 +2127,7 @@ mod tests {
                 inputs: vec![swap_y, swap_y_ks_2],
                 target: Amount::from(23),
                 estimated_fee: Amount::from(1),
+                debit_first: false,
             },
             &k_infos,
             Amount::from(23),

@@ -1327,12 +1327,19 @@ async fn protest_resolved_melt_stores_txid() {
                     status: wire_common::ProtestStatus::Resolved,
                     result: Some((Amount::from(100u64), vec![])),
                 },
+                fees: bcr_wallet_core::types::TransactionFees {
+                    network: Amount::from(3u64),
+                    melt: Amount::from(7u64),
+                    ..Default::default()
+                },
                 txid: Some(txid),
             })
         });
     ctx.tx_repo.expect_list_txs().returning(|| Ok(vec![]));
     ctx.tx_repo.expect_store_tx().times(1).returning(move |tx| {
         assert_eq!(tx.btc_tx_id, Some(txid));
+        assert_eq!(tx.fees.network, Amount::from(3u64));
+        assert_eq!(tx.fees.melt, Amount::from(7u64));
         assert_eq!(tx.quote_id, Some(quote_id));
         assert_eq!(tx.status, TransactionStatus::Settled);
         Ok(tx.id)
@@ -1363,6 +1370,7 @@ async fn check_pending_melt_commitments_protests_paid_melt() {
                     status: wire_common::ProtestStatus::Offline,
                     result: None,
                 },
+                fees: Default::default(),
                 txid: None,
             })
         });
