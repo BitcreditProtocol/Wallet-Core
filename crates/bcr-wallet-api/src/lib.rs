@@ -35,7 +35,7 @@ use bcr_wallet_transport::nostr;
 use error::{Error, Result};
 use std::sync::atomic::Ordering;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     str::FromStr,
     sync::Arc,
 };
@@ -500,12 +500,15 @@ impl AppState {
         &self,
         wallet_id: String,
         amount: u64,
+        unit: Option<CurrencyUnit>,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        tracing::debug!("wallet_prepare_pay_by_token({wallet_id}, {amount}, {description:?})");
+        tracing::debug!(
+            "wallet_prepare_pay_by_token({wallet_id}, {amount}, {unit:?}, {description:?})"
+        );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.unit();
+        let unit = wallet.read().await.unit_or_default(unit);
 
         let summary = wallet
             .read()
@@ -539,14 +542,15 @@ impl AppState {
         wallet_id: String,
         contact_id: String,
         amount: u64,
+        unit: Option<CurrencyUnit>,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
         tracing::debug!(
-            "wallet_prepare_pay_to_contact({wallet_id}, {contact_id}, {amount}, {description:?})"
+            "wallet_prepare_pay_to_contact({wallet_id}, {contact_id}, {amount}, {unit:?}, {description:?})"
         );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.unit();
+        let unit = wallet.read().await.unit_or_default(unit);
         let contact_id = Uuid::from_str(&contact_id)?;
 
         let summary = wallet
@@ -574,14 +578,15 @@ impl AppState {
         wallet_id: String,
         node_id: String,
         amount: u64,
+        unit: Option<CurrencyUnit>,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
         tracing::debug!(
-            "wallet_prepare_pay_to_node_id({wallet_id}, {node_id}, {amount}, {description:?})"
+            "wallet_prepare_pay_to_node_id({wallet_id}, {node_id}, {amount}, {unit:?}, {description:?})"
         );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.unit();
+        let unit = wallet.read().await.unit_or_default(unit);
         let node_id = NodeId::from_str(&node_id)?;
 
         let summary = wallet
@@ -608,14 +613,15 @@ impl AppState {
         &self,
         wallet_id: String,
         amount: u64,
+        unit: Option<CurrencyUnit>,
         description: Option<String>,
     ) -> Result<(String, String)> {
         tracing::debug!(
-            "wallet_create_shareable_remote_payment_request({wallet_id}, {amount}, {description:?})"
+            "wallet_create_shareable_remote_payment_request({wallet_id}, {amount}, {unit:?}, {description:?})"
         );
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.unit();
+        let unit = wallet.read().await.unit_or_default(unit);
         let (payment_request_id, payment_request) = wallet
             .read()
             .await
@@ -657,16 +663,17 @@ impl AppState {
         wallet_id: String,
         contact_id: String,
         amount: u64,
+        unit: Option<CurrencyUnit>,
         description: Option<String>,
         deadline: Option<u64>,
     ) -> Result<Uuid> {
         tracing::debug!(
-            "wallet_request_payment_from_contact({wallet_id}, {contact_id}, {amount}, {description:?}, {deadline:?})"
+            "wallet_request_payment_from_contact({wallet_id}, {contact_id}, {amount}, {unit:?}, {description:?}, {deadline:?})"
         );
         let contact_id = Uuid::from_str(&contact_id)?;
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.unit();
+        let unit = wallet.read().await.unit_or_default(unit);
         let payment_req_id = wallet
             .read()
             .await
@@ -680,16 +687,17 @@ impl AppState {
         wallet_id: String,
         node_id: String,
         amount: u64,
+        unit: Option<CurrencyUnit>,
         description: Option<String>,
         deadline: Option<u64>,
     ) -> Result<Uuid> {
         tracing::debug!(
-            "wallet_request_payment_from_node_id({wallet_id}, {node_id}, {amount}, {description:?}, {deadline:?})"
+            "wallet_request_payment_from_node_id({wallet_id}, {node_id}, {amount}, {unit:?}, {description:?}, {deadline:?})"
         );
         let node_id = NodeId::from_str(&node_id)?;
         let amount = cashu::Amount::from(amount);
         let wallet = self.held_wallet(&wallet_id).await?;
-        let unit = wallet.read().await.unit();
+        let unit = wallet.read().await.unit_or_default(unit);
         let payment_req_id = wallet
             .read()
             .await
@@ -1148,12 +1156,14 @@ impl AppState {
         Ok(cleaned_up)
     }
 
-    pub async fn wallet_reclaim_foreign_mint_proofs(&self, wallet_id: String) -> Result<u64> {
+    pub async fn wallet_reclaim_foreign_mint_proofs(
+        &self,
+        wallet_id: String,
+    ) -> Result<BTreeMap<CurrencyUnit, cashu::Amount>> {
         tracing::debug!("wallet_reclaim_foreign_mint_proofs({wallet_id})");
         let wallet = self.held_wallet(&wallet_id).await?;
         let wlt = wallet.read().await;
-        let reclaimed = wlt.reclaim_foreign_mint_proofs().await?;
-        Ok(reclaimed.to_u64())
+        wlt.reclaim_foreign_mint_proofs().await
     }
 
     // Retry Nostr Messages
@@ -1444,10 +1454,12 @@ impl AppState {
                 .wallet_reclaim_foreign_mint_proofs(wallet_id.to_owned())
                 .await
             {
-                Ok(sum) => {
-                    tracing::info!(
-                        "Reclaimed {sum} from foreign mint proofs for wallet {wallet_id}"
-                    );
+                Ok(reclaimed) => {
+                    for (unit, sum) in reclaimed {
+                        tracing::info!(
+                            "Reclaimed {sum} {unit} from foreign mint proofs for wallet {wallet_id}"
+                        );
+                    }
                 }
                 Err(e) => {
                     job_failed = true;
