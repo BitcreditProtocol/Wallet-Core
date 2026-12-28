@@ -5881,12 +5881,54 @@ type SentExchange = (
     secp256k1::schnorr::Signature,
 );
 
+/// The EUR pocket a `MigrationCtx` wallet holds beside its SAT one
+struct EurPocket {
+    pdb: Arc<bcr_wallet_persistence::redb::pocket::PocketDB>,
+    y: cashu::PublicKey,
+    received: Arc<std::sync::Mutex<Vec<cashu::Proof>>>,
+    swap_failures: usize,
+}
+
+impl EurPocket {
+    fn received(&self) -> Amount {
+        self.received.lock().unwrap().total_amount().unwrap()
+    }
+
+    async fn state(&self) -> MigrationJournalState {
+        self.pdb
+            .load()
+            .await
+            .unwrap()
+            .remove(&self.y)
+            .unwrap()
+            .state
+    }
+
+    async fn slot(&self) -> PocketSlot {
+        let mut pocket = migration_pocket(
+            self.received.clone(),
+            Arc::new(std::sync::Mutex::new(self.swap_failures)),
+            Arc::new(std::sync::Mutex::new(Vec::new())),
+            false,
+        );
+        let pocket_ys = self.pdb.list_all().await.unwrap();
+        pocket
+            .expect_retain_migratable_proofs()
+            .return_once(move |_| Ok(pocket_ys));
+        PocketSlot {
+            pocket: Box::new(pocket),
+            journal: self.pdb.clone(),
+        }
+    }
+}
+
 struct MigrationCtx {
     pdb: Arc<bcr_wallet_persistence::redb::pocket::PocketDB>,
     substitute_url: url::Url,
     alpha_proofs: Vec<cashu::Proof>,
     beta_proofs: HashMap<Sha256, cashu::Proof>,
-    beta_info: ecash::KeySetInfo,
+    beta_infos: Vec<ecash::KeySetInfo>,
+    eur: Option<EurPocket>,
     sent: Arc<std::sync::Mutex<Vec<SentExchange>>>,
     received: Arc<std::sync::Mutex<Vec<cashu::Proof>>>,
     lost: Arc<std::sync::Mutex<HashMap<cashu::PublicKey, bcr_common::client::mint::Error>>>,
@@ -5935,13 +5977,46 @@ impl MigrationCtx {
             substitute_url: url::Url::from_str("https://substitute.example").unwrap(),
             alpha_proofs,
             beta_proofs,
-            beta_info: beta_info.into(),
+            beta_infos: vec![beta_info.into()],
+            eur: None,
             sent: Arc::new(std::sync::Mutex::new(Vec::new())),
             received: Arc::new(std::sync::Mutex::new(Vec::new())),
             lost: Arc::new(std::sync::Mutex::new(HashMap::new())),
             lock_secs: 3600,
             lazy_keyset: false,
         }
+    }
+
+    /// A wallet with 8 SAT and 16 EUR, returned with the substitute's EUR keyset
+    async fn sat_and_eur() -> (Self, ecash::KeySetInfo) {
+        let mut t = Self::new(&[8], &[]).await;
+        let (_, alpha_keyset) = test_keyset(CurrencyUnit::Eur, [1; 32], None);
+        let (beta_info, beta_keyset) = test_keyset(CurrencyUnit::Eur, [2; 32], None);
+        let amount = [Amount::from(16)];
+        let mut alpha = core_tests::generate_random_ecash_proofs(&alpha_keyset, &amount);
+        add_test_dleqs(&mut alpha);
+        let alpha = alpha.remove(0);
+        let beta = core_tests::generate_random_ecash_proofs(&beta_keyset, &amount).remove(0);
+        t.beta_proofs
+            .insert(Sha256::hash(&alpha.secret.to_bytes()), beta);
+        let pdb = Arc::new(
+            bcr_wallet_persistence::test_utils::tests::in_memory_pocket_db(
+                "w-1",
+                CurrencyUnit::Eur,
+            ),
+        );
+        pdb.store_new(alpha.clone()).await.unwrap();
+        t.eur = Some(EurPocket {
+            pdb,
+            y: alpha.y().unwrap(),
+            received: Arc::new(std::sync::Mutex::new(Vec::new())),
+            swap_failures: 0,
+        });
+        (t, beta_info)
+    }
+
+    fn eur(&self) -> &EurPocket {
+        self.eur.as_ref().unwrap()
     }
 
     fn y(&self, i: usize) -> cashu::PublicKey {
@@ -6077,11 +6152,11 @@ impl MigrationCtx {
                 clowder_id: test_pub_key(),
             }])
         });
-        let beta_info = self.beta_info.clone();
+        let beta_infos = self.beta_infos.clone();
         substitute.expect_get_mint_keysets().returning(move || {
             Ok(
                 if keyset_created.load(std::sync::atomic::Ordering::SeqCst) {
-                    vec![beta_info.clone()]
+                    beta_infos.clone()
                 } else {
                     vec![]
                 },
@@ -6144,6 +6219,9 @@ impl MigrationCtx {
         {
             let mut w = wlt.write().await;
             w.pockets.default_slot_mut().journal = self.pdb.clone();
+            if let Some(eur) = &self.eur {
+                w.pockets.insert(CurrencyUnit::Eur, eur.slot().await);
+            }
             w.client_factory = Arc::new(move |_| substitute.clone());
         }
         wlt
@@ -6851,6 +6929,107 @@ async fn finish_migration_retries_the_swap_of_an_exchanged_held_input() {
     wlt.read().await.finish_migration().await.unwrap();
     assert_eq!(t.received(), Amount::from(4));
     assert!(t.pdb.load().await.unwrap().is_empty());
+}
+
+fn units_of(wlt: &Wallet) -> Vec<CurrencyUnit> {
+    wlt.pockets.units().cloned().collect()
+}
+
+fn no_open_txs() -> Arc<MockTransactionRepository> {
+    let mut tx_repo = MockTransactionRepository::new();
+    tx_repo.expect_list_txs().returning(|| Ok(vec![]));
+    Arc::new(tx_repo)
+}
+
+#[tokio::test]
+async fn migrate_moves_every_unit_the_substitute_offers() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    t.beta_infos.push(eur_info);
+    let wlt = t.wallet(vec![], 0, false).await;
+    let wlt = t.migrated(&wlt).await;
+    assert_eq!(t.received(), Amount::from(8));
+    assert_eq!(t.eur().received(), Amount::from(16));
+    assert_eq!(
+        units_of(&*wlt.read().await),
+        [CurrencyUnit::Sat, CurrencyUnit::Eur]
+    );
+}
+
+#[tokio::test]
+async fn migrate_leaves_a_unit_behind_until_the_substitute_offers_it() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    let wlt = t.wallet(vec![], 0, false).await;
+    let wlt = t.migrated(&wlt).await;
+    assert_eq!(t.received(), Amount::from(8));
+    assert_eq!(t.take_sent().len(), 1);
+    assert_eq!(units_of(&*wlt.read().await), [CurrencyUnit::Sat]);
+    assert_eq!(t.eur().state().await, MigrationJournalState::Held);
+
+    t.beta_infos.push(eur_info);
+    {
+        let mut w = wlt.write().await;
+        w.tx_repo = no_open_txs();
+        w.client = Arc::new(t.substitute(vec![], false));
+        w.mint_keyset_infos = t.beta_infos.iter().map(|k| (k.id, k.clone())).collect();
+        w.pockets.insert(CurrencyUnit::Eur, t.eur().slot().await);
+    }
+    wlt.read().await.finish_migration().await.unwrap();
+    assert_eq!(t.eur().received(), Amount::from(16));
+    assert_eq!(t.received(), Amount::from(8));
+}
+
+#[tokio::test]
+async fn migrate_refuses_a_substitute_without_the_default_unit() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    t.beta_infos = vec![eur_info];
+    let wlt = t.wallet(vec![], 0, false).await;
+    let err = t.migrate(&wlt).await.unwrap_err();
+    assert!(matches!(err, Error::DefaultUnitNotInMint(units) if units == [CurrencyUnit::Eur]));
+    assert!(t.take_sent().is_empty());
+    assert!(t.states().await.is_empty());
+    assert!(t.eur().pdb.load().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn finish_migration_swaps_the_unit_whose_swap_failed_during_the_move() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    t.beta_infos.push(eur_info);
+    t.eur.as_mut().unwrap().swap_failures = 1;
+    let wlt = t.wallet(vec![], 0, false).await;
+    let wlt = t.migrated(&wlt).await;
+    assert_eq!(t.received(), Amount::from(8));
+    assert_eq!(t.eur().received(), Amount::ZERO);
+    assert_eq!(t.take_sent().len(), 2);
+
+    wlt.write().await.tx_repo = no_open_txs();
+    wlt.read().await.finish_migration().await.unwrap();
+    assert!(t.take_sent().is_empty());
+    assert_eq!(t.eur().received(), Amount::from(16));
+    assert_eq!(t.received(), Amount::from(8));
+}
+
+#[tokio::test]
+async fn migrate_resumes_a_rehead_interrupted_between_two_pockets() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    t.beta_infos.push(eur_info);
+    let reheaded = MigrationJournalHeader {
+        substitute_url: t.substitute_url.clone(),
+        substitute_clowder_id: test_other_pub_key(),
+        alpha_id: test_pub_key(),
+        evidence_digest: [7u8; 32],
+    };
+    let stale = MigrationJournalHeader {
+        substitute_url: url::Url::from_str("https://gone.example").unwrap(),
+        ..reheaded.clone()
+    };
+    let entry = |y| vec![(y, cashu::SecretKey::generate())];
+    t.pdb.put(reheaded, entry(t.y(0))).await.unwrap();
+    t.eur().pdb.put(stale, entry(t.eur().y)).await.unwrap();
+
+    let wlt = t.wallet(vec![], 0, false).await;
+    t.migrated(&wlt).await;
+    assert_eq!(t.received(), Amount::from(8));
+    assert_eq!(t.eur().received(), Amount::from(16));
 }
 
 #[tokio::test]

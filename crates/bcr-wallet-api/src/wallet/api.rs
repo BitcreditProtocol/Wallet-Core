@@ -9,6 +9,7 @@ use crate::{
     types::{MintSummary, PaymentSummary, WalletConfig},
     wallet::{
         NostrListener, NostrReceiver,
+        pockets::held_units,
         types::{
             PayReference, SwapConfig, WalletBalances, WalletInfo, WalletPaymentType,
             WalletProtestResult,
@@ -853,109 +854,58 @@ impl WalletApi for super::Wallet {
     }
 
     async fn exchange_to_substitute(&self, substitute_url: url::Url) -> Result<WalletConfig> {
-        let outage = self
-            .pockets
-            .default_slot()
-            .journal
-            .load()
-            .await?
-            .into_values()
-            .find(|e| e.header.alpha_id == self.clowder_id);
-        let mut header = match outage {
-            Some(entry) => entry.header,
+        let mut header = match self.outage_header().await? {
+            Some(header) => header,
             None => self.migration_header(substitute_url.clone()).await?,
         };
         let mut substitute = (self.client_factory)(header.substitute_url.clone());
-        let substitute_kids: HashSet<ecash::Id> = util::keyset_infos(substitute.as_ref())
-            .await?
-            .into_keys()
-            .collect();
-        let entries: Vec<_> = self
-            .pockets
-            .default_slot()
-            .pocket
-            .retain_migratable_proofs(&substitute_kids)
-            .await?
-            .into_iter()
-            .map(|y| (y, cashu::SecretKey::generate()))
-            .collect();
-        if !entries.is_empty() {
-            self.pockets
-                .default_slot()
-                .journal
-                .put(header.clone(), entries)
-                .await?;
-        }
+        let substitute_infos = util::keyset_infos(substitute.as_ref()).await?;
+        let mut units = self.units_moving_to(&substitute_infos)?;
+        self.journal_outage(&header, &substitute_infos.into_keys().collect())
+            .await?;
 
         tracing::info!("Exchanging proofs offline");
         let mut reheaded = false;
-        let (exchanged_ys, exchanged_proofs) = loop {
-            let mut journal: Vec<_> = self
-                .pockets
-                .default_slot()
-                .journal
-                .load()
-                .await?
-                .into_iter()
-                .filter(|(_, e)| e.header == header)
-                .collect();
-            journal.sort_by_key(|(y, _)| *y);
-            let swapped = journal
-                .iter()
-                .any(|(_, e)| e.state == MigrationJournalState::Swapped);
-
-            let mut exchanged_ys = Vec::new();
-            let mut exchanged_proofs = Vec::new();
+        let (exchanged, mut swapped) = loop {
+            let mut exchanged = Vec::new();
             let mut unexchanged = 0;
             let mut maybe_received = false;
-            for (y, entry) in journal {
-                match entry.state {
-                    MigrationJournalState::Pending => {}
-                    MigrationJournalState::Exchanged(beta_proofs) => {
-                        exchanged_proofs.extend(util::unlock_offline_exchanged(
-                            beta_proofs,
-                            &[entry.proof.secret],
-                            &entry.exchange_key,
-                            &header.substitute_clowder_id,
-                            0,
-                        )?);
-                        exchanged_ys.push(y);
-                        continue;
-                    }
-                    MigrationJournalState::Swapped
-                    | MigrationJournalState::Held
-                    | MigrationJournalState::Reclaimed(_) => continue,
+            let mut at_substitute = false;
+            let mut swapped = false;
+            for (unit, slot) in self.pockets.iter() {
+                let mut journal: Vec<_> = slot
+                    .journal
+                    .load()
+                    .await?
+                    .into_iter()
+                    .filter(|(_, e)| e.header == header)
+                    .collect();
+                journal.sort_by_key(|(y, _)| *y);
+                swapped |= journal
+                    .iter()
+                    .any(|(_, e)| e.state == MigrationJournalState::Swapped);
+                at_substitute |= journal
+                    .iter()
+                    .any(|(_, e)| matches!(e.state, MigrationJournalState::Exchanged(_)));
+
+                if !units.contains(unit) {
+                    continue;
                 }
-                match self
-                    .exchange_journaled(
-                        self.pockets.default_slot(),
-                        substitute.as_ref(),
-                        &header,
-                        y,
-                        entry,
-                    )
-                    .await
-                {
-                    Ok(unlocked) => {
-                        exchanged_proofs.extend(unlocked);
-                        exchanged_ys.push(y);
-                    }
-                    Err(e) => {
-                        tracing::error!(
-                            "Could not exchange proof {y:?} during pocket migration: {e}"
-                        );
-                        maybe_received |= e.may_have_been_received();
-                        unexchanged += 1;
-                    }
-                }
+                let outcome = self
+                    .exchange_journal(slot, substitute.as_ref(), &header, journal)
+                    .await?;
+                at_substitute |= !outcome.ys.is_empty();
+                unexchanged += outcome.unexchanged;
+                maybe_received |= outcome.maybe_received;
+                exchanged.push((unit, slot, outcome));
             }
             if unexchanged == 0 {
-                break (exchanged_ys, exchanged_proofs);
+                break (exchanged, swapped);
             }
             if reheaded || maybe_received {
                 return Err(Error::MigrationIncomplete(unexchanged));
             }
-            let fresh = if exchanged_ys.is_empty() && !swapped {
+            let fresh = if !at_substitute && !swapped {
                 self.migration_header(substitute_url.clone()).await?
             } else {
                 MigrationJournalHeader {
@@ -967,11 +917,6 @@ impl WalletApi for super::Wallet {
             if fresh == header {
                 return Err(Error::MigrationIncomplete(unexchanged));
             }
-            self.pockets
-                .default_slot()
-                .journal
-                .rehead(header.clone(), fresh.clone())
-                .await?;
             if fresh.substitute_url == header.substitute_url {
                 tracing::info!("migration evidence changed at {}", fresh.substitute_url);
             } else {
@@ -981,6 +926,10 @@ impl WalletApi for super::Wallet {
                     fresh.substitute_url
                 );
                 substitute = (self.client_factory)(fresh.substitute_url.clone());
+                units = self.units_moving_to(&util::keyset_infos(substitute.as_ref()).await?)?;
+            }
+            for (_, slot) in self.pockets.iter() {
+                slot.journal.rehead(header.clone(), fresh.clone()).await?;
             }
             header = fresh;
             reheaded = true;
@@ -996,8 +945,12 @@ impl WalletApi for super::Wallet {
             .map(WalletBeta::from)
             .collect();
 
-        if !exchanged_proofs.is_empty() {
-            tracing::info!("Swapping exchanged proofs");
+        let mut unswapped = 0;
+        for (unit, slot, outcome) in exchanged {
+            if outcome.proofs.is_empty() {
+                continue;
+            }
+            tracing::info!("Swapping exchanged {unit} proofs");
             let beta_provider = RandomBetaProvider::new(
                 betas
                     .iter()
@@ -1005,32 +958,40 @@ impl WalletApi for super::Wallet {
                     .collect(),
                 clowder_id,
             )?;
-            let pocket = self
-                .pockets
-                .default_slot()
-                .pocket
-                .with_beta_provider(Arc::new(beta_provider));
+            let pocket = slot.pocket.with_beta_provider(Arc::new(beta_provider));
             let swap_config = SwapConfig {
                 expiry: self.swap_expiry,
                 alpha_pk: clowder_id,
                 transaction: None,
             };
-            self.swap_exchanged(
-                pocket.as_ref(),
-                substitute.clone(),
-                &keysets_info,
-                exchanged_proofs,
-                swap_config,
-            )
-            .await
-            .map_err(|_| Error::MigrationIncomplete(exchanged_ys.len()))?;
-            self.mark_swapped_in(
-                self.pockets.default_unit(),
-                exchanged_ys,
-                MigrationJournalState::Swapped,
-            )
-            .await?;
+            let count = outcome.ys.len();
+            match self
+                .swap_exchanged(
+                    pocket.as_ref(),
+                    substitute.clone(),
+                    &keysets_info,
+                    outcome.proofs,
+                    swap_config,
+                )
+                .await
+            {
+                Ok(_) => {
+                    self.mark_swapped_in(unit, outcome.ys, MigrationJournalState::Swapped)
+                        .await?;
+                    swapped = true;
+                }
+                Err(e) => {
+                    tracing::error!("Could not swap {count} exchanged {unit} proofs: {e}");
+                    unswapped += count;
+                }
+            }
         }
+        // Swapped proofs are only spendable at the substitute, so the wallet follows them there
+        // and `finish_migration` swaps the other units, which are exchanged already.
+        if unswapped > 0 && !swapped {
+            return Err(Error::MigrationIncomplete(unswapped));
+        }
+        self.hold_back(&header, &units).await?;
 
         Ok(WalletConfig {
             mint: substitute.mint_url().to_owned(),
@@ -1056,7 +1017,7 @@ impl WalletApi for super::Wallet {
         )?;
 
         let pockets = self.pockets.rebuild_with_beta_provider(
-            self.pockets.units().cloned(),
+            held_units(self.pockets.default_unit(), &cfg.mint_keyset_infos),
             Arc::new(beta_provider),
             self.pocket_factory.as_ref(),
         )?;

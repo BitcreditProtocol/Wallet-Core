@@ -17,6 +17,16 @@ pub struct SwapConfig {
     pub transaction: Option<Transaction>,
 }
 
+/// What exchanging one pocket's migration journal at the substitute achieved.
+#[derive(Debug, Default)]
+pub struct JournalExchange {
+    pub ys: Vec<cashu::PublicKey>,
+    pub proofs: Vec<cashu::Proof>,
+    pub unexchanged: usize,
+    /// Whether the substitute may hold a proof it did not answer for
+    pub maybe_received: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum WalletPaymentType {
     OnChain,

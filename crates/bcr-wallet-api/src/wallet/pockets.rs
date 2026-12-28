@@ -1,7 +1,13 @@
 // ----- standard library imports
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 // ----- extra library imports
-use bcr_common::cashu::CurrencyUnit;
+use bcr_common::{
+    cashu::CurrencyUnit,
+    ecash::{self, KeySetInfo},
+};
 use bcr_wallet_persistence::MigrationJournalRepository;
 // ----- local imports
 use crate::{
@@ -24,6 +30,25 @@ pub type PocketSlots = BTreeMap<CurrencyUnit, PocketSlot>;
 /// Open the repositories and construct a pocket for a currency unit
 pub type PocketFactory =
     dyn Fn(&CurrencyUnit, Arc<dyn BetaProvider>) -> Result<PocketSlot> + Send + Sync;
+
+/// The units a mint's keysets offer. Auth keysets hold no money.
+pub fn offered_units(keysets: &HashMap<ecash::Id, KeySetInfo>) -> BTreeSet<CurrencyUnit> {
+    keysets
+        .values()
+        .map(|info| CurrencyUnit::from(info.unit))
+        .filter(|unit| unit.to_string() != "auth")
+        .collect()
+}
+
+/// The units a wallet holds a pocket for. The default one stays even when the mint drops it.
+pub fn held_units(
+    default: &CurrencyUnit,
+    keysets: &HashMap<ecash::Id, KeySetInfo>,
+) -> BTreeSet<CurrencyUnit> {
+    let mut units = offered_units(keysets);
+    units.insert(default.clone());
+    units
+}
 
 /// The pockets of a wallet, one per currency unit, one of which serves calls that name no unit.
 pub struct Pockets {
@@ -73,6 +98,11 @@ impl Pockets {
             .expect("Pockets::new inserts the default slot")
     }
 
+    #[cfg(test)]
+    pub(crate) fn insert(&mut self, unit: CurrencyUnit, slot: PocketSlot) {
+        self.slots.insert(unit, slot);
+    }
+
     /// Rebuilds the selected pockets with a new beta provider, reusing existing
     /// repositories and opening a pocket only when its unit is not already held
     pub fn rebuild_with_beta_provider(
@@ -99,7 +129,8 @@ impl Pockets {
         Ok(Self::new(self.default.clone(), slots))
     }
 
-    pub fn units(&self) -> impl Iterator<Item = &CurrencyUnit> {
+    #[cfg(test)]
+    pub(crate) fn units(&self) -> impl Iterator<Item = &CurrencyUnit> {
         self.slots.keys()
     }
 
@@ -133,6 +164,24 @@ mod tests {
             .err()
             .expect("no eur pocket");
         assert!(matches!(err, Error::InvalidCurrencyUnit(u) if u == "eur"));
+    }
+
+    #[test]
+    fn held_units_are_the_offered_ones_and_the_default_without_auth() {
+        let keysets: HashMap<_, _> = ["sat", "auth"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, unit)| {
+                let (info, _) =
+                    crate::wallet::tests::test_keyset(CurrencyUnit::Usd, [i as u8; 32], None);
+                let unit = ecash::CurrencyUnit::new(unit).unwrap();
+                (info.id, KeySetInfo { unit, ..info })
+            })
+            .collect();
+        assert_eq!(
+            held_units(&CurrencyUnit::Eur, &keysets),
+            BTreeSet::from([CurrencyUnit::Sat, CurrencyUnit::Eur])
+        );
     }
 
     #[test]

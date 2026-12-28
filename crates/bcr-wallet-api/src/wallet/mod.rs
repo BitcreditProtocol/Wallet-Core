@@ -14,10 +14,10 @@ use crate::{
     types::PaymentSummary,
     wallet::{
         api::WalletApi,
-        pockets::{PocketFactory, PocketSlot, Pockets},
+        pockets::{PocketFactory, PocketSlot, Pockets, offered_units},
         types::{
-            PayReference, SwapConfig, SyncReport, SyncedItem, WalletBalance, WalletBalances,
-            WalletDetailedBalanceEntry, WalletPaymentType,
+            JournalExchange, PayReference, SwapConfig, SyncReport, SyncedItem, WalletBalance,
+            WalletBalances, WalletDetailedBalanceEntry, WalletPaymentType,
         },
         util::tx_can_be_refreshed,
     },
@@ -904,6 +904,152 @@ impl Wallet {
                 Err(e)
             }
         }
+    }
+
+    /// The header this wallet's proofs are already journaled under, if a migration away from its
+    /// alpha was started before
+    async fn outage_header(&self) -> Result<Option<MigrationJournalHeader>> {
+        for (_, slot) in self.pockets.iter() {
+            let journal = slot.journal.load().await?;
+            let outage = journal
+                .into_values()
+                .find(|e| e.header.alpha_id == self.clowder_id);
+            if let Some(entry) = outage {
+                return Ok(Some(entry.header));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The units whose proofs move to a substitute with these keysets. A substitute without any
+    /// creates them on exchange, so it is taken to offer the default unit.
+    fn units_moving_to(
+        &self,
+        substitute_infos: &HashMap<ecash::Id, KeySetInfo>,
+    ) -> Result<BTreeSet<CurrencyUnit>> {
+        let default = self.pockets.default_unit();
+        if substitute_infos.is_empty() {
+            return Ok(BTreeSet::from([default.clone()]));
+        }
+        let units = offered_units(substitute_infos);
+        if !units.contains(default) {
+            return Err(Error::DefaultUnitNotInMint(units.into_iter().collect()));
+        }
+        Ok(units)
+    }
+
+    /// Journals the proofs of every pocket under `header`. A rehead covers one pocket at a time,
+    /// so an interrupted one leaves entries on another header, which are moved back first.
+    async fn journal_outage(
+        &self,
+        header: &MigrationJournalHeader,
+        substitute_kids: &HashSet<ecash::Id>,
+    ) -> Result<()> {
+        for (_, slot) in self.pockets.iter() {
+            let mut stale: Vec<MigrationJournalHeader> = Vec::new();
+            for entry in slot.journal.load().await?.into_values() {
+                if entry.header.alpha_id == header.alpha_id
+                    && &entry.header != header
+                    && !stale.contains(&entry.header)
+                {
+                    stale.push(entry.header);
+                }
+            }
+            for old in stale {
+                slot.journal.rehead(old, header.clone()).await?;
+            }
+            let entries: Vec<_> = slot
+                .pocket
+                .retain_migratable_proofs(substitute_kids)
+                .await?
+                .into_iter()
+                .map(|y| (y, cashu::SecretKey::generate()))
+                .collect();
+            if !entries.is_empty() {
+                slot.journal.put(header.clone(), entries).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Holds the proofs of units the substitute does not offer in the journal, where
+    /// `recover_held` finds them once it does.
+    async fn hold_back(
+        &self,
+        header: &MigrationJournalHeader,
+        moved: &BTreeSet<CurrencyUnit>,
+    ) -> Result<()> {
+        for (unit, slot) in self
+            .pockets
+            .iter()
+            .filter(|(unit, _)| !moved.contains(unit))
+        {
+            let pending: Vec<_> = slot
+                .journal
+                .load()
+                .await?
+                .into_iter()
+                .filter(|(_, e)| &e.header == header && e.state == MigrationJournalState::Pending)
+                .map(|(y, _)| y)
+                .collect();
+            if pending.is_empty() {
+                continue;
+            }
+            tracing::warn!(
+                "Substitute {} does not offer {unit}: {} proofs stay behind",
+                header.substitute_url,
+                pending.len()
+            );
+            slot.journal
+                .update(pending, MigrationJournalState::Held)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Exchanges the pending proofs of one pocket's journal, and unlocks those exchanged before
+    async fn exchange_journal(
+        &self,
+        slot: &PocketSlot,
+        substitute: &dyn ClowderMintConnector,
+        header: &MigrationJournalHeader,
+        journal: Vec<(cashu::PublicKey, MigrationJournalEntry)>,
+    ) -> Result<JournalExchange> {
+        let mut outcome = JournalExchange::default();
+        for (y, entry) in journal {
+            match entry.state {
+                MigrationJournalState::Pending => {}
+                MigrationJournalState::Exchanged(beta_proofs) => {
+                    outcome.proofs.extend(util::unlock_offline_exchanged(
+                        beta_proofs,
+                        &[entry.proof.secret],
+                        &entry.exchange_key,
+                        &header.substitute_clowder_id,
+                        0,
+                    )?);
+                    outcome.ys.push(y);
+                    continue;
+                }
+                MigrationJournalState::Swapped
+                | MigrationJournalState::Held
+                | MigrationJournalState::Reclaimed(_) => continue,
+            }
+            match self
+                .exchange_journaled(slot, substitute, header, y, entry)
+                .await
+            {
+                Ok(unlocked) => {
+                    outcome.proofs.extend(unlocked);
+                    outcome.ys.push(y);
+                }
+                Err(e) => {
+                    tracing::error!("Could not exchange proof {y:?} during pocket migration: {e}");
+                    outcome.maybe_received |= e.may_have_been_received();
+                    outcome.unexchanged += 1;
+                }
+            }
+        }
+        Ok(outcome)
     }
 
     /// The journal header of a migration to `substitute_url`, from the substitute's clowder id
