@@ -16,6 +16,8 @@ To reset just rm crates/bcr-wallet-cli/alice.db
 // with $id = ddfb860cf982e17b6a45ce073823bf722d903c8a176de99e786c7f8b582dd6d6
 just cli -w alice restore_wallet $id
 
+just cli -w alice add_wallet $id --default-unit eur
+
 just cli -w alice info
 
 just cli -w alice receive $id $token

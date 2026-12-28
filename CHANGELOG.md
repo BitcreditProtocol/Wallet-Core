@@ -26,6 +26,9 @@
     * `wallet_reclaim_foreign_mint_proofs` returns the reclaimed amount of each unit
 * `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token in a unit the wallet does not hold
 * E-cash of another mint is exchanged only once its currency unit is verified, that of an inactive keyset at the mint that issued it
+* A wallet holds one pocket for each currency unit its mint's keysets offer, a mint with several units is no longer rejected
+    * A unit the mint adds gets its pocket the next time the wallet is opened, one the mint drops is hidden and its e-cash kept
+    * `wallet_migrate_rabid` moves every unit the substitute offers, the others stay behind until it does, and fails with `DefaultUnitNotInMint` if it lacks the default unit
 * Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
 
 # 0.9.18

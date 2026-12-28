@@ -280,6 +280,7 @@ pub async fn wallet_add(req: CreateWalletRequest) -> Result<AddWalletResponse, W
         nostr_relays: parsed_nostr_relays,
         mnemonic: parsed_mnemonic,
         default_mint_url: parsed_url,
+        default_unit: None,
     };
     let app_state = get_app_state().await;
     let wallet_id = match app_state.purse_add_wallet(cfg).await {
@@ -312,6 +313,7 @@ pub async fn wallet_restore(
         nostr_relays: parsed_nostr_relays,
         mnemonic: parsed_mnemonic,
         default_mint_url: parsed_url,
+        default_unit: None,
     };
     let app_state = get_app_state().await;
     let wallet_id = app_state.purse_restore_wallet(cfg).await?;

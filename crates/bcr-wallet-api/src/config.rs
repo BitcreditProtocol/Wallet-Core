@@ -1,4 +1,5 @@
 use crate::external::mint::MintTimeouts;
+use bcr_common::cashu::CurrencyUnit;
 use nostr::types::RelayUrl;
 use std::{collections::HashMap, path::PathBuf, sync::atomic::AtomicBool};
 
@@ -25,4 +26,6 @@ pub struct CreateWalletConfig {
     pub nostr_relays: Vec<RelayUrl>,
     pub mnemonic: bip39::Mnemonic,
     pub default_mint_url: url::Url,
+    /// The unit of calls that name none, sat if not given.
+    pub default_unit: Option<CurrencyUnit>,
 }

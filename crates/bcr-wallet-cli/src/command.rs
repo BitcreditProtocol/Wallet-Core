@@ -157,6 +157,7 @@ pub async fn cmd_add_wallet(
     app_state: &AppState,
     name: &str,
     settings: &WalletSettings,
+    default_unit: Option<cashu::CurrencyUnit>,
 ) -> Result<(String, serde_json::Value)> {
     let mut res = String::new();
     let wallet_ids = app_state.purse_wallets_ids().await?;
@@ -166,6 +167,7 @@ pub async fn cmd_add_wallet(
         nostr_relays: settings.nostr_relays.clone(),
         mnemonic: settings.mnemonic.clone(),
         default_mint_url: settings.mint_url.clone(),
+        default_unit,
     };
     let id = app_state.purse_add_wallet(cfg).await?;
     push_break(&mut res);
@@ -205,6 +207,7 @@ pub async fn cmd_restore_wallet(
     app_state: &AppState,
     name: &str,
     settings: &WalletSettings,
+    default_unit: Option<cashu::CurrencyUnit>,
 ) -> Result<(String, serde_json::Value)> {
     let mut res = String::new();
     let wallet_ids = app_state.purse_wallets_ids().await?;
@@ -214,6 +217,7 @@ pub async fn cmd_restore_wallet(
         nostr_relays: settings.nostr_relays.clone(),
         mnemonic: settings.mnemonic.clone(),
         default_mint_url: settings.mint_url.clone(),
+        default_unit,
     };
     let id = app_state.purse_restore_wallet(cfg).await?;
     push_break(&mut res);

@@ -1,6 +1,7 @@
 use std::{collections::HashMap, path::PathBuf, str::FromStr, time::Duration};
 
 use anyhow::Result;
+use bcr_common::cashu::CurrencyUnit;
 use bcr_wallet_api::{
     AppState, MintTimeouts, config::AppStateConfig, generate_random_mnemonic, get_wallet_id,
     is_valid_token,
@@ -78,11 +79,21 @@ enum Commands {
         seconds: u64,
     },
     #[command(name = "add_wallet")]
-    AddWallet { id: String },
+    AddWallet {
+        id: String,
+        /// The currency unit of calls that name none, sat if not given
+        #[arg(long)]
+        default_unit: Option<CurrencyUnit>,
+    },
     #[command(name = "delete_wallet")]
     DeleteWallet { id: String },
     #[command(name = "restore_wallet")]
-    RestoreWallet { id: String },
+    RestoreWallet {
+        id: String,
+        /// The currency unit of calls that name none, sat if not given
+        #[arg(long)]
+        default_unit: Option<CurrencyUnit>,
+    },
     #[command(name = "rename_wallet")]
     RenameWallet { id: String, new_name: String },
     #[command(name = "receive")]
@@ -321,11 +332,17 @@ async fn main() -> Result<()> {
                 command::cmd_receive(&app_state, &cli.wallet, &token, &id).await?,
             )?;
         }
-        Commands::AddWallet { id } => {
+        Commands::AddWallet { id, default_unit } => {
             emit(
                 cli.json,
                 &format!("Adding wallet for {}", cli.wallet),
-                command::cmd_add_wallet(&app_state, &cli.wallet, &settings.wallets[&id]).await?,
+                command::cmd_add_wallet(
+                    &app_state,
+                    &cli.wallet,
+                    &settings.wallets[&id],
+                    default_unit,
+                )
+                .await?,
             )?;
         }
         Commands::DeleteWallet { id } => {
@@ -342,12 +359,17 @@ async fn main() -> Result<()> {
                 text(command::cmd_rename_wallet(&app_state, &cli.wallet, &id, &new_name).await?),
             )?;
         }
-        Commands::RestoreWallet { id } => {
+        Commands::RestoreWallet { id, default_unit } => {
             emit(
                 cli.json,
                 &format!("Restoring wallet for {}", cli.wallet),
-                command::cmd_restore_wallet(&app_state, &cli.wallet, &settings.wallets[&id])
-                    .await?,
+                command::cmd_restore_wallet(
+                    &app_state,
+                    &cli.wallet,
+                    &settings.wallets[&id],
+                    default_unit,
+                )
+                .await?,
             )?;
         }
         Commands::SendPayment { id, input } => {

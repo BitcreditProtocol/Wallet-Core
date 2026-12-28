@@ -35,7 +35,7 @@ use bcr_wallet_transport::nostr;
 use error::{Error, Result};
 use std::sync::atomic::Ordering;
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     str::FromStr,
     sync::Arc,
 };
@@ -1582,25 +1582,11 @@ async fn create_new_wallet(
         .filter(|b| b.clowder_id != clowder_id)
         .map(Into::into)
         .collect();
-    // Attempt to find the Sat unit in the given keysets
-    let currencies = keyset_infos
-        .values()
-        .map(|k| CurrencyUnit::from(k.unit))
-        .collect::<HashSet<_>>();
-    if currencies.len() > 1 {
-        return Err(Error::Unsupported(
-            "Mint supports more than 1 currency, not supported yet".into(),
-        ));
+    let unit = cfg.default_unit.unwrap_or(CurrencyUnit::Sat);
+    let offered = wallet::pockets::offered_units(&keyset_infos);
+    if !offered.contains(&unit) {
+        return Err(Error::DefaultUnitNotInMint(offered.into_iter().collect()));
     }
-    let unit = currencies.iter().find(|u| *u == &CurrencyUnit::Sat);
-
-    let unit = match unit {
-        Some(u) => u,
-        None => {
-            let currencies = currencies.iter().cloned().collect();
-            return Err(Error::DefaultUnitNotInMint(currencies));
-        }
-    };
 
     let nostr_cl = Arc::new(nostr::Client::new(&keypair, cfg.nostr_relays.clone()).await?);
 
@@ -1611,7 +1597,7 @@ async fn create_new_wallet(
         mint: cfg.default_mint_url,
         mint_keyset_infos: keyset_infos,
         clowder_id,
-        unit: unit.to_owned(),
+        unit,
         pub_key: keypair.public_key(),
         betas,
         nostr_relays: cfg.nostr_relays,
@@ -1694,8 +1680,13 @@ async fn build_wallet(
         })
     };
 
-    let slot = pocket_factory(&w_cfg.unit, beta_provider)?;
-    let slots = wallet::pockets::PocketSlots::from([(w_cfg.unit.clone(), slot)]);
+    let slots = wallet::pockets::held_units(&w_cfg.unit, &w_cfg.mint_keyset_infos)
+        .into_iter()
+        .map(|unit| {
+            let slot = pocket_factory(&unit, beta_provider.clone())?;
+            Ok((unit, slot))
+        })
+        .collect::<Result<wallet::pockets::PocketSlots>>()?;
     let pockets = wallet::pockets::Pockets::new(w_cfg.unit, slots);
 
     // Wrap the client with SentinelClient to send events to sentinel nodes
@@ -1735,6 +1726,7 @@ async fn build_wallet(
 mod tests {
     use super::*;
     use crate::wallet::tests::RealProofs;
+    use bcr_common::wire::clowder as wire_clowder;
     use bcr_wallet_persistence::PurseRepository;
     use std::sync::atomic::AtomicBool;
     use std::time::Duration;
@@ -1756,6 +1748,108 @@ mod tests {
             },
             btc_cl: Arc::new(external::bitcoin::BitcoinClient::new(vec![])),
         })
+    }
+
+    async fn mint_offering(units: &[CurrencyUnit]) -> mockito::ServerGuard {
+        let keysets: Vec<_> = units
+            .iter()
+            .enumerate()
+            .map(|(i, unit)| wallet::tests::test_keyset(unit.clone(), [i as u8; 32], None).0)
+            .collect();
+        let node_id = bcr_wallet_persistence::test_utils::tests::test_pub_key();
+        let betas = wire_clowder::ConnectedMintsResponse {
+            mints: vec![wire_clowder::ConnectedMintResponse {
+                mint: "https://beta.example".parse().unwrap(),
+                clowder: "https://clowder.example".parse().unwrap(),
+                node_id: bcr_wallet_persistence::test_utils::tests::test_other_pub_key(),
+            }],
+        };
+        let info = wire_clowder::ClowderNodeInfo {
+            change_address: "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0"
+                .parse()
+                .unwrap(),
+            eiou_address: None,
+            multisig_agg_xonly: node_id.x_only_public_key().0,
+            node_id,
+            uptime_timestamp: 0,
+            version: String::new(),
+            network: bitcoin::Network::Testnet,
+        };
+        let mut server = mockito::Server::new_async().await;
+        for (path, body) in [
+            (
+                "/keysets",
+                serde_json::json!({ "keysets": keysets }).to_string(),
+            ),
+            ("/betas", serde_json::to_string(&betas).unwrap()),
+            ("/info", serde_json::to_string(&info).unwrap()),
+        ] {
+            server
+                .mock("GET", mockito::Matcher::Regex(format!("{path}($|\\?)")))
+                .with_header("content-type", "application/json")
+                .with_body(body)
+                .create_async()
+                .await;
+        }
+        server
+    }
+
+    async fn create_wallet_at(
+        server: &mockito::ServerGuard,
+        default_unit: Option<CurrencyUnit>,
+    ) -> Result<Arc<RwLock<wallet::Wallet>>> {
+        let db_path = std::env::temp_dir().join(format!("wallet-core-{}.redb", Uuid::new_v4()));
+        let db = create_db(&db_path).expect("can create the database");
+        std::fs::remove_file(&db_path).expect("can unlink the open database");
+        let network = bitcoin::Network::Testnet;
+        let cfg = CreateWalletConfig {
+            name: "wallet".to_owned(),
+            network,
+            nostr_relays: vec![],
+            mnemonic: generate_random_mnemonic(network).0.parse().unwrap(),
+            default_mint_url: server.url().parse().unwrap(),
+            default_unit,
+        };
+        create_new_wallet(
+            cfg,
+            AppState::DB_VERSION,
+            time::Duration::seconds(60),
+            Default::default(),
+            Arc::new(db),
+            Arc::new(bcr_wallet_persistence::MockContactStoreApi::new()),
+            EventBus::default(),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_new_wallet_holds_every_unit_of_its_mint() {
+        let server = mint_offering(&[CurrencyUnit::Sat, CurrencyUnit::Eur]).await;
+        for (asked, default) in [
+            (None, CurrencyUnit::Sat),
+            (Some(CurrencyUnit::Eur), CurrencyUnit::Eur),
+        ] {
+            let wallet = create_wallet_at(&server, asked).await.unwrap();
+            let balances = wallet.read().await.balance().await.unwrap();
+            assert_eq!(balances.default_unit(), &default);
+            assert!(
+                balances
+                    .by_unit()
+                    .keys()
+                    .eq([&CurrencyUnit::Sat, &CurrencyUnit::Eur])
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_wallet_needs_its_default_unit_at_the_mint() {
+        let server = mint_offering(&[CurrencyUnit::Eur]).await;
+        for asked in [None, Some(CurrencyUnit::Usd)] {
+            let err = create_wallet_at(&server, asked).await.err().unwrap();
+            assert!(
+                matches!(err, Error::DefaultUnitNotInMint(units) if units == [CurrencyUnit::Eur])
+            );
+        }
     }
 
     #[tokio::test]
