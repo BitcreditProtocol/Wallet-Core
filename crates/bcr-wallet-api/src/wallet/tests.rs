@@ -269,12 +269,11 @@ fn balance_test_slot(debit: u64, credit: u64, entries: Vec<MigrationJournalEntry
     }
 }
 
-fn balance_test_journal_entry(
+pub(crate) fn test_keyset(
     unit: CurrencyUnit,
     seed: [u8; 32],
-    amount: u64,
     final_expiry: Option<u64>,
-) -> (KeySetInfo, MigrationJournalEntry) {
+) -> (KeySetInfo, ecash::MintKeySet) {
     let (template, _) = core_tests::generate_random_ecash_keyset();
     let keyset = cashu::MintKeySet::generate_from_seed(
         SECP256K1,
@@ -293,7 +292,16 @@ fn balance_test_journal_entry(
         input_fee_ppk: 0,
         final_expiry,
     };
-    let keyset: ecash::MintKeySet = keyset.try_into().unwrap();
+    (info, keyset.try_into().unwrap())
+}
+
+fn balance_test_journal_entry(
+    unit: CurrencyUnit,
+    seed: [u8; 32],
+    amount: u64,
+    final_expiry: Option<u64>,
+) -> (KeySetInfo, MigrationJournalEntry) {
+    let (info, keyset) = test_keyset(unit, seed, final_expiry);
     let proof =
         core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(amount)]).remove(0);
     let entry = MigrationJournalEntry {
@@ -5182,7 +5190,13 @@ async fn reclaim_foreign_mint_proofs_keeps_proofs_when_the_mint_rejects_all() {
 }
 
 #[tokio::test]
-async fn test_offline_pay_by_token() {
+async fn offline_token_payment_stays_in_the_pocket_of_its_unit() {
+    for unit in [CurrencyUnit::Sat, CurrencyUnit::Eur] {
+        assert_offline_token_payment(unit).await;
+    }
+}
+
+async fn assert_offline_token_payment(unit: CurrencyUnit) {
     let mut ctx = wallet_ctx();
 
     let request_id = Uuid::new_v4();
@@ -5202,8 +5216,9 @@ async fn test_offline_pay_by_token() {
     let substitute_clowder_id = secp256k1::PublicKey::from_keypair(&substitute_keypair);
 
     // 24 total, 16 payment, 8 change
-    let (_local_info, _local_keyset, mut local_proofs) =
-        test_keyset_and_proofs(&[Amount::from(8u64), Amount::from(16u64)]);
+    let amounts = [Amount::from(8u64), Amount::from(16u64)];
+    let (_, local_keyset) = test_keyset(unit.clone(), [1; 32], None);
+    let mut local_proofs = core_tests::generate_random_ecash_proofs(&local_keyset, &amounts);
 
     add_test_dleqs(&mut local_proofs);
     let local_proofs_by_y: HashMap<_, _> = local_proofs
@@ -5212,8 +5227,9 @@ async fn test_offline_pay_by_token() {
         .map(|proof| (proof.y().unwrap(), proof))
         .collect();
 
-    let (substitute_info, substitute_mint_keyset, mut substitute_proofs) =
-        test_keyset_and_proofs(&[Amount::from(8u64), Amount::from(16u64)]);
+    let (substitute_info, substitute_mint_keyset) = test_keyset(unit.clone(), [2; 32], None);
+    let mut substitute_proofs =
+        core_tests::generate_random_ecash_proofs(&substitute_mint_keyset, &amounts);
     let substitute_kid = substitute_info.id;
     add_test_dleqs(&mut substitute_proofs);
     let unlocked_payment_proofs =
@@ -5282,6 +5298,7 @@ async fn test_offline_pay_by_token() {
 
     let expected_ys_for_tx = expected_payment_ys.clone();
     let expected_memo_for_tx = memo.clone();
+    let expected_unit_for_tx = unit.clone();
     let expected_substitute_url_for_tx = substitute_url.clone();
 
     ctx.tx_repo
@@ -5294,7 +5311,7 @@ async fn test_offline_pay_by_token() {
             assert_eq!(tx.fees.swap, Amount::from(1u64));
             assert_eq!(tx.fees.melt, Amount::ZERO);
             assert_eq!(tx.fees.network, Amount::ZERO);
-            assert_eq!(tx.unit, CurrencyUnit::Sat);
+            assert_eq!(tx.unit, expected_unit_for_tx);
             assert_eq!(tx.tstamp, now);
             assert_eq!(tx.memo, expected_memo_for_tx);
             assert_eq!(tx.payment_type, PaymentType::Token);
@@ -5389,7 +5406,19 @@ async fn test_offline_pay_by_token() {
     let substitute_client: Arc<dyn ClowderMintConnector> = Arc::new(substitute_client);
     let substitute_beta: Arc<dyn ClowderMintConnector> = Arc::new(MockClowderMintConnector::new());
 
+    let paying = std::mem::replace(&mut ctx.pocket, MockUnitPocket::new());
     let mut wlt = wallet(ctx).await;
+    // any other pocket has no expectations: reaching it panics
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Sat,
+        PocketSlots::from([
+            (
+                CurrencyUnit::Sat,
+                maintenance_test_slot(MockUnitPocket::new()),
+            ),
+            (unit.clone(), maintenance_test_slot(paying)),
+        ]),
+    );
     wlt = wallet_with_betas(
         wlt,
         vec![(
@@ -5410,13 +5439,13 @@ async fn test_offline_pay_by_token() {
     let (result_tx_id, token) = wlt
         .read()
         .await
-        .offline_pay_by_token(request_id, CurrencyUnit::Sat, fees, memo.clone(), now)
+        .offline_pay_by_token(request_id, unit.clone(), fees, memo.clone(), now)
         .await
         .expect("offline token payment works");
     assert_eq!(result_tx_id, tx_id);
     let token = token.expect("offline token payment returns a token");
     assert_eq!(from_mint_url(&token.mint_url().unwrap()), substitute_url);
-    assert_eq!(token.unit(), Some(CurrencyUnit::Sat));
+    assert_eq!(token.unit(), Some(unit));
     assert_eq!(token.memo().as_deref(), memo.as_deref());
     let token_proofs = token
         .proofs(&[substitute_info])
@@ -9408,6 +9437,44 @@ async fn foreign_proofs_of_another_unit_are_refused_before_the_exchange() {
         .await;
 
     assert!(matches!(res, Err(Error::InvalidCurrencyUnit(u)) if u == "eur"));
+}
+
+#[tokio::test]
+async fn the_unit_of_an_inactive_foreign_keyset_is_verified_at_its_mint() {
+    use bcr_wallet_core::util::to_keyset;
+    let alpha_url = url::Url::from_str("https://alpha.test").unwrap();
+    let (info, keyset) = test_keyset(CurrencyUnit::Eur, [7; 32], None);
+    let kid = info.id;
+    let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8)]);
+    let genuine = to_keyset(&keyset, None);
+    let relabeled = ecash::KeySet {
+        unit: CurrencyUnit::Sat.try_into().unwrap(),
+        ..genuine.clone()
+    };
+    let check = async |served: Option<ecash::KeySet>, unit: CurrencyUnit| {
+        let mut alpha = MockClowderMintConnector::new();
+        alpha
+            .expect_get_mint_keyset()
+            .with(mockall::predicate::eq(kid))
+            .times(1)
+            .return_once(move |_| served.ok_or_else(unreachable_mint));
+        let alpha: Arc<dyn ClowderMintConnector> = Arc::new(alpha);
+        let wlt = wallet(wallet_ctx()).await;
+        wlt.write().await.client_factory = Arc::new(move |_| alpha.clone());
+        let wlt = wlt.read().await;
+        wlt.check_foreign_unit(&proofs, &unit, &alpha_url, &HashMap::new())
+            .await
+    };
+
+    check(Some(genuine.clone()), CurrencyUnit::Eur)
+        .await
+        .unwrap();
+    let refused = check(Some(genuine), CurrencyUnit::Sat).await;
+    assert!(matches!(refused, Err(Error::InvalidCurrencyUnit(u)) if u == "eur"));
+    let forged = check(Some(relabeled), CurrencyUnit::Sat).await;
+    assert!(matches!(forged, Err(Error::UnknownKeysetId(id)) if id == kid));
+    let unreachable = check(None, CurrencyUnit::Sat).await;
+    assert!(matches!(unreachable, Err(Error::Mint(_))));
 }
 
 #[tokio::test]

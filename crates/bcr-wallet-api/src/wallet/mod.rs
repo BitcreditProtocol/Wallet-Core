@@ -2040,6 +2040,37 @@ impl Wallet {
         Ok(())
     }
 
+    /// An exchange locks the proofs, so a sender naming the wrong unit is refused before it
+    async fn check_foreign_unit(
+        &self,
+        proofs: &[cashu::Proof],
+        unit: &CurrencyUnit,
+        mint: &url::Url,
+        active_infos: &HashMap<ecash::Id, KeySetInfo>,
+    ) -> Result<()> {
+        let kids: HashSet<ecash::Id> = proofs.iter().map(|p| p.keyset_id.into()).collect();
+        for kid in kids {
+            let issued: CurrencyUnit = match active_infos.get(&kid) {
+                Some(info) => info.unit.into(),
+                // only the issuing mint serves its inactive keysets
+                None => {
+                    let keyset: cashu::KeySet = (self.client_factory)(mint.clone())
+                        .get_mint_keyset(kid)
+                        .await?
+                        .into();
+                    if ecash::Id::from(keyset.id) != kid || keyset.verify_id().is_err() {
+                        return Err(Error::UnknownKeysetId(kid));
+                    }
+                    keyset.unit
+                }
+            };
+            if &issued != unit {
+                return Err(Error::InvalidCurrencyUnit(issued.to_string()));
+            }
+        }
+        Ok(())
+    }
+
     async fn _receive_proofs(
         &self,
         local_alpha_keysets_info: &HashMap<ecash::Id, KeySetInfo>,
@@ -2056,16 +2087,6 @@ impl Wallet {
         nostr_event_id: Option<EventId>,
     ) -> Result<Uuid> {
         let slot = self.pockets.get(&unit)?;
-        // an exchange locks the proofs, so a sender naming the wrong unit is refused before it
-        if let Some((_, alpha_keysets_info)) = &intermint_infos {
-            for proof in &proofs {
-                if let Some(info) = alpha_keysets_info.get(&proof.keyset_id.into())
-                    && CurrencyUnit::from(info.unit) != unit
-                {
-                    return Err(Error::InvalidCurrencyUnit(info.unit.to_string()));
-                }
-            }
-        }
         let tx_id = match nostr_event_id {
             Some(event_id) => {
                 let id = derived_tx_id(event_id.as_bytes(), b"receive");
@@ -2083,6 +2104,10 @@ impl Wallet {
                 derived_tx_id(&ys.concat(), b"receive")
             }
         };
+        if let Some((_, alpha_keysets_info)) = &intermint_infos {
+            self.check_foreign_unit(&proofs, &unit, &mint, alpha_keysets_info)
+                .await?;
+        }
         let initial_amount = proofs.total_amount()?;
         let mut proofs = proofs;
 
