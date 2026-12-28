@@ -261,12 +261,11 @@ impl WalletApi for super::Wallet {
         address: bitcoin::Address<bitcoin::address::NetworkUnchecked>,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
+        let slot = self.pockets.onchain()?;
         let infos = self.get_wallet_mint_keyset_infos().await?;
         let credit_fee_ppk = self.client.get_credit_exchange_fee_ppk().await?;
 
-        let m_summary = self
-            .pockets
-            .default_slot()
+        let m_summary = slot
             .pocket
             .prepare_onchain_melt(
                 address.assume_checked().to_string(),
@@ -516,14 +515,13 @@ impl WalletApi for super::Wallet {
     }
 
     async fn mint(&self, amount: Option<bitcoin::Amount>) -> Result<MintSummary> {
+        let slot = self.pockets.onchain()?;
         let amount = match amount {
             Some(amount) => amount,
             None => self.mint_config().await?.min_mint_threshold,
         };
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
-        let summary = self
-            .pockets
-            .default_slot()
+        let summary = slot
             .pocket
             .mint_onchain(amount, &keysets_info, self.client.clone())
             .await?;
@@ -532,12 +530,10 @@ impl WalletApi for super::Wallet {
 
     async fn check_pending_mints(&self) -> Result<Vec<Uuid>> {
         let mut res = Vec::new();
-        let pending_mints_result = self
-            .pockets
-            .default_slot()
-            .pocket
-            .check_pending_mints(self.client.clone())
-            .await?;
+        let Ok(slot) = self.pockets.onchain() else {
+            return Ok(res);
+        };
+        let pending_mints_result = slot.pocket.check_pending_mints(self.client.clone()).await?;
 
         for (qid, mint_result) in pending_mints_result {
             let tx_id = self.store_tx(self.mint_tx(qid, qid, mint_result)).await?;
@@ -547,10 +543,9 @@ impl WalletApi for super::Wallet {
     }
 
     async fn reclaim_mint(&self, quote_id: Uuid) -> Result<Uuid> {
+        let slot = self.pockets.onchain()?;
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
-        let reclaimed = self
-            .pockets
-            .default_slot()
+        let reclaimed = slot
             .pocket
             .reclaim_mint(quote_id, &keysets_info, self.client.clone())
             .await?;
@@ -559,7 +554,10 @@ impl WalletApi for super::Wallet {
     }
 
     async fn mint_quotes(&self) -> Result<Vec<MintQuote>> {
-        self.pockets.default_slot().pocket.mint_quotes().await
+        match self.pockets.onchain() {
+            Ok(slot) => slot.pocket.mint_quotes().await,
+            Err(_) => Ok(Vec::new()),
+        }
     }
 
     async fn mint_quote_status(
@@ -607,7 +605,7 @@ impl WalletApi for super::Wallet {
     async fn protest_mint(&self, quote_id: Uuid) -> Result<WalletProtestResult> {
         let ProtestResult { status, result } = self
             .pockets
-            .default_slot()
+            .onchain()?
             .pocket
             .protest_mint(quote_id, self.client.clone())
             .await?;
@@ -621,7 +619,7 @@ impl WalletApi for super::Wallet {
                 direction: TransactionDirection::Incoming,
                 memo: Some("Mint protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.unit(),
+                unit: CurrencyUnit::Sat,
                 ys: ys.clone(),
                 amount,
                 status: TransactionStatus::Settled,
@@ -697,7 +695,7 @@ impl WalletApi for super::Wallet {
             txid,
         } = self
             .pockets
-            .default_slot()
+            .onchain()?
             .pocket
             .protest_melt(quote_id)
             .await?;
@@ -720,7 +718,7 @@ impl WalletApi for super::Wallet {
                 direction: TransactionDirection::Outgoing,
                 memo: Some("Melt protest resolved".to_string()),
                 tstamp: now.unix_timestamp() as u64,
-                unit: self.unit(),
+                unit: CurrencyUnit::Sat,
                 ys: ys.clone(),
                 payment_type: PaymentType::OnChain,
                 status: TransactionStatus::Settled,
@@ -741,12 +739,10 @@ impl WalletApi for super::Wallet {
     async fn check_pending_melt_commitments(&self) -> Result<()> {
         const PROTEST_WINDOW_SECS: u64 = 3600;
         let now_ts = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
-        let commitments = self
-            .pockets
-            .default_slot()
-            .pocket
-            .list_melt_commitments()
-            .await?;
+        let Ok(slot) = self.pockets.onchain() else {
+            return Ok(());
+        };
+        let commitments = slot.pocket.list_melt_commitments().await?;
         tracing::debug!(
             "check pending melt commitments for {} entries",
             commitments.len()

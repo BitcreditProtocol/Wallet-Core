@@ -9290,6 +9290,93 @@ async fn wallet_with_eur_pocket(ctx: MockWalletCtx, eur: MockUnitPocket) -> Arc<
     wlt
 }
 
+#[tokio::test]
+async fn onchain_calls_are_unsupported_without_a_sat_pocket() {
+    let wlt = wallet(wallet_ctx()).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Eur,
+        PocketSlots::from([(
+            CurrencyUnit::Eur,
+            maintenance_test_slot(MockUnitPocket::new()),
+        )]),
+    );
+    let wlt = wlt.read().await;
+    let sat = bitcoin::Amount::from_sat;
+    let address = "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0"
+        .parse()
+        .unwrap();
+    let melt = wlt
+        .prepare_melt(sat(1000), sat(1), sat(1), address, None)
+        .await;
+    assert!(matches!(melt, Err(Error::Unsupported(_))));
+    let mint = wlt.mint(Some(sat(1000))).await;
+    assert!(matches!(mint, Err(Error::Unsupported(_))));
+    let reclaim = wlt.reclaim_mint(Uuid::new_v4()).await;
+    assert!(matches!(reclaim, Err(Error::Unsupported(_))));
+
+    // the background jobs have nothing to do
+    assert!(wlt.check_pending_mints().await.unwrap().is_empty());
+    assert!(wlt.mint_quotes().await.unwrap().is_empty());
+    wlt.check_pending_melt_commitments().await.unwrap();
+}
+
+#[tokio::test]
+async fn eur_default_wallet_mints_and_melts_onchain_in_its_sat_pocket() {
+    let mut ctx = wallet_ctx();
+    ctx.client
+        .expect_get_mint_keysets()
+        .returning(|| Ok(vec![]));
+    ctx.client
+        .expect_get_credit_exchange_fee_ppk()
+        .returning(|| Ok(0));
+    ctx.client
+        .expect_mint_url()
+        .return_const(url::Url::from_str("https://mint.example").unwrap());
+    ctx.tx_repo.expect_store_tx().times(1).returning(|tx| {
+        assert_eq!(tx.unit, CurrencyUnit::Sat);
+        Ok(tx.id)
+    });
+    let mut sat = MockUnitPocket::new();
+    sat.expect_prepare_onchain_melt()
+        .times(1)
+        .returning(|_, _, _, _, _, _, _, _| {
+            Ok(bcr_wallet_core::types::MeltSummary {
+                unit: CurrencyUnit::Sat,
+                ..bcr_wallet_core::types::MeltSummary::new()
+            })
+        });
+    sat.expect_check_pending_mints().times(1).returning(|_| {
+        let minted = crate::pocket::unit::CheckPendingMintResult {
+            amount: Amount::from(8),
+            fee: Amount::ZERO,
+            ys: vec![],
+        };
+        Ok(BTreeMap::from([(Uuid::new_v4(), minted)]))
+    });
+    let wlt = wallet(ctx).await;
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Eur,
+        PocketSlots::from([
+            (CurrencyUnit::Sat, maintenance_test_slot(sat)),
+            (
+                CurrencyUnit::Eur,
+                maintenance_test_slot(MockUnitPocket::new()),
+            ),
+        ]),
+    );
+    let wlt = wlt.read().await;
+    let sat = bitcoin::Amount::from_sat;
+    let address = "tb1qteyk7pfvvql2r2zrsu4h4xpvju0nz7ykvguyk0"
+        .parse()
+        .unwrap();
+    let melt = wlt
+        .prepare_melt(sat(1000), sat(1), sat(1), address, None)
+        .await
+        .unwrap();
+    assert_eq!(melt.unit, CurrencyUnit::Sat);
+    assert_eq!(wlt.check_pending_mints().await.unwrap().len(), 1);
+}
+
 fn eur_keyset_and_proof(amount: u64) -> (KeySetInfo, cashu::Proof) {
     let (info, entry) = balance_test_journal_entry(CurrencyUnit::Eur, [7; 32], amount, None);
     (info, entry.proof)

@@ -49,6 +49,13 @@ impl Pockets {
             .ok_or_else(|| Error::InvalidCurrencyUnit(unit.to_string()))
     }
 
+    /// The pocket of onchain mints and melts, which settle in bitcoin whatever the default unit.
+    pub fn onchain(&self) -> Result<&PocketSlot> {
+        self.slots.get(&CurrencyUnit::Sat).ok_or_else(|| {
+            Error::Unsupported("onchain mint and melt need a mint that offers sat".into())
+        })
+    }
+
     pub fn default_unit(&self) -> &CurrencyUnit {
         &self.default
     }

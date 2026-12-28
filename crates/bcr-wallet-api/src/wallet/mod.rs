@@ -256,7 +256,7 @@ impl Wallet {
             status: TransactionStatus::Settled,
             payment_type: PaymentType::OnChain,
             tstamp: time::OffsetDateTime::now_utc().unix_timestamp() as u64,
-            unit: self.unit(),
+            unit: CurrencyUnit::Sat,
             ys: minted.ys,
             amount: minted.amount,
             quote_id: Some(qid),

@@ -26,6 +26,7 @@
     * `wallet_reclaim_foreign_mint_proofs` returns the reclaimed amount of each unit
 * `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token in a unit the wallet does not hold
 * E-cash of another mint is exchanged only once its currency unit is verified, that of an inactive keyset at the mint that issued it
+* Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
 
 # 0.9.18
 
