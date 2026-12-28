@@ -100,6 +100,18 @@ fn parse_mnemonic(mnemonic: &str) -> Result<bip39::Mnemonic, WalletError> {
     })
 }
 
+fn parse_unit(unit: Option<String>) -> Result<Option<cashu::CurrencyUnit>, WalletError> {
+    unit.map(|unit| {
+        cashu::CurrencyUnit::from_str(&unit).map_err(|_| {
+            WalletError::bad_request(
+                format!("invalid currency unit: {unit}"),
+                WalletErrorCode::InvalidCurrencyUnit,
+            )
+        })
+    })
+    .transpose()
+}
+
 fn parse_app_state_config(conf: WalletFfiConfig) -> Result<AppStateConfig, WalletError> {
     let parsed_path =
         PathBuf::from_str(&conf.db_folder_path).expect("Not a valid file path for the database");
@@ -280,7 +292,7 @@ pub async fn wallet_add(req: CreateWalletRequest) -> Result<AddWalletResponse, W
         nostr_relays: parsed_nostr_relays,
         mnemonic: parsed_mnemonic,
         default_mint_url: parsed_url,
-        default_unit: None,
+        default_unit: parse_unit(req.default_unit)?,
     };
     let app_state = get_app_state().await;
     let wallet_id = match app_state.purse_add_wallet(cfg).await {
@@ -313,7 +325,7 @@ pub async fn wallet_restore(
         nostr_relays: parsed_nostr_relays,
         mnemonic: parsed_mnemonic,
         default_mint_url: parsed_url,
-        default_unit: None,
+        default_unit: parse_unit(req.default_unit)?,
     };
     let app_state = get_app_state().await;
     let wallet_id = app_state.purse_restore_wallet(cfg).await?;
@@ -478,12 +490,18 @@ pub async fn wallet_get_currency_unit(
 pub async fn wallet_get_balance(req: WalletRequest) -> Result<WalletBalanceResponse, WalletError> {
     let app_state = get_app_state().await;
     let balances = app_state.wallet_balance(req.wallet_id).await?;
-    let balance = balances.default_balance();
 
     Ok(WalletBalanceResponse {
-        debit: u64::from(balance.debit),
-        credit: u64::from(balance.credit),
-        total: u64::from(balance.total),
+        balances: balances
+            .by_unit()
+            .iter()
+            .map(|(unit, balance)| WalletUnitBalance {
+                unit: unit.to_string(),
+                debit: u64::from(balance.debit),
+                credit: u64::from(balance.credit),
+                total: u64::from(balance.total),
+            })
+            .collect(),
     })
 }
 
@@ -564,7 +582,13 @@ pub async fn wallet_recover_pending_stale_proofs(
         .wallet_recover_pending_stale_proofs(req.wallet_id)
         .await?;
     Ok(WalletRecoverStaleTransactionResponse {
-        amount: u64::from(recovered),
+        recovered: recovered
+            .into_iter()
+            .map(|(unit, amount)| WalletUnitAmount {
+                unit: unit.to_string(),
+                amount: u64::from(amount),
+            })
+            .collect(),
     })
 }
 
@@ -647,7 +671,12 @@ pub async fn wallet_prepare_pay_by_token(
 ) -> Result<WalletPreparePaymentResponse, WalletError> {
     let app_state = get_app_state().await;
     let payment_summary = app_state
-        .wallet_prepare_pay_by_token(req.wallet_id, req.amount, None, req.description)
+        .wallet_prepare_pay_by_token(
+            req.wallet_id,
+            req.amount,
+            parse_unit(req.unit)?,
+            req.description,
+        )
         .await?;
     Ok(WalletPreparePaymentResponse {
         payment_summary: PaymentSummary {
@@ -983,7 +1012,7 @@ pub async fn wallet_prepare_pay_to_contact(
             req.wallet_id,
             req.contact_id,
             req.amount,
-            None,
+            parse_unit(req.unit)?,
             req.description,
         )
         .await?;
@@ -1025,7 +1054,7 @@ pub async fn wallet_prepare_pay_to_node_id(
             req.wallet_id,
             req.node_id,
             req.amount,
-            None,
+            parse_unit(req.unit)?,
             req.description,
         )
         .await?;
@@ -1067,7 +1096,7 @@ pub async fn wallet_request_payment_from_contact(
             req.wallet_id,
             req.contact_id,
             req.amount,
-            None,
+            parse_unit(req.unit)?,
             req.description,
             req.deadline,
         )
@@ -1087,7 +1116,7 @@ pub async fn wallet_request_payment_from_node_id(
             req.wallet_id,
             req.node_id,
             req.amount,
-            None,
+            parse_unit(req.unit)?,
             req.description,
             req.deadline,
         )
@@ -1136,7 +1165,7 @@ pub async fn wallet_create_shareable_remote_payment_request(
         .wallet_create_shareable_remote_payment_request(
             req.wallet_id,
             req.amount,
-            None,
+            parse_unit(req.unit)?,
             req.description,
         )
         .await?;
@@ -1317,6 +1346,7 @@ pub async fn wallet_dev_mode_get_detailed_balance(
             .into_iter()
             .map(|entry| WalletDevModeDetailedBalanceEntry {
                 kid: entry.kid.to_string(),
+                unit: entry.unit.to_string(),
                 final_expiry: entry.final_expiry,
                 amount: u64::from(entry.amount),
             })
@@ -1439,6 +1469,8 @@ pub struct CreateWalletRequest {
     pub mnemonic: String,
     // The nostr relays to use
     pub nostr_relays: Vec<String>,
+    // The currency unit of calls that name none, sat if not given
+    pub default_unit: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -1725,6 +1757,13 @@ pub struct WalletCurrencyUnitResponse {
 
 #[derive(Debug, Clone)]
 pub struct WalletBalanceResponse {
+    // One balance for each unit the wallet holds
+    pub balances: Vec<WalletUnitBalance>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletUnitBalance {
+    pub unit: String,
     pub debit: u64,
     pub credit: u64,
     pub total: u64,
@@ -1738,6 +1777,7 @@ pub struct WalletDevModeDetailedBalanceResponse {
 #[derive(Debug, Clone)]
 pub struct WalletDevModeDetailedBalanceEntry {
     pub kid: String,
+    pub unit: String,
     pub final_expiry: Option<u64>,
     pub amount: u64,
 }
@@ -2383,6 +2423,13 @@ pub struct WalletReclaimTransactionResponse {
 
 #[derive(Debug, Clone)]
 pub struct WalletRecoverStaleTransactionResponse {
+    // The amount recovered in each unit the wallet holds
+    pub recovered: Vec<WalletUnitAmount>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WalletUnitAmount {
+    pub unit: String,
     pub amount: u64,
 }
 
@@ -2467,6 +2514,8 @@ pub struct WalletPreparePaymentResponse {
 pub struct WalletCreateShareableRemotePaymentRequest {
     pub wallet_id: String,
     pub amount: u64,
+    // The currency unit of the amount, the wallet's default unit if not given
+    pub unit: Option<String>,
     pub description: Option<String>,
 }
 
@@ -2711,6 +2760,8 @@ pub struct WalletPreparePaymentByContactRequest {
     pub wallet_id: String,
     pub contact_id: String,
     pub amount: u64,
+    // The currency unit of the amount, the wallet's default unit if not given
+    pub unit: Option<String>,
     pub description: Option<String>,
 }
 
@@ -2725,6 +2776,8 @@ pub struct WalletPreparePaymentByNodeIdRequest {
     pub wallet_id: String,
     pub node_id: String,
     pub amount: u64,
+    // The currency unit of the amount, the wallet's default unit if not given
+    pub unit: Option<String>,
     pub description: Option<String>,
 }
 
@@ -2738,6 +2791,8 @@ pub struct WalletPaymentByNodeIdRequest {
 pub struct WalletPreparePaymentByTokenRequest {
     pub wallet_id: String,
     pub amount: u64,
+    // The currency unit of the amount, the wallet's default unit if not given
+    pub unit: Option<String>,
     pub description: Option<String>,
 }
 
@@ -2820,6 +2875,8 @@ pub struct WalletRequestPaymentFromContactRequest {
     pub wallet_id: String,
     pub contact_id: String,
     pub amount: u64,
+    // The currency unit of the amount, the wallet's default unit if not given
+    pub unit: Option<String>,
     pub description: Option<String>,
     pub deadline: Option<u64>,
 }
@@ -2834,6 +2891,8 @@ pub struct WalletRequestPaymentFromNodeIdRequest {
     pub wallet_id: String,
     pub node_id: String,
     pub amount: u64,
+    // The currency unit of the amount, the wallet's default unit if not given
+    pub unit: Option<String>,
     pub description: Option<String>,
     pub deadline: Option<u64>,
 }
@@ -2989,7 +3048,7 @@ pub enum WalletErrorCode {
     InvalidCurrencyUnit,
     NoPrepareRef,
     InactiveKeyset,
-    NoDebitCurrencyInMint,
+    DefaultUnitNotInMint,
     InvalidNetwork,
     InvalidBitcoinNetwork,
     InvalidBitcoinTxId,
@@ -3122,7 +3181,7 @@ impl From<BcrWalletError> for WalletError {
                 WalletError::bad_request(value.to_string(), WalletErrorCode::InactiveKeyset)
             }
             BcrWalletError::DefaultUnitNotInMint(_) => {
-                WalletError::bad_request(value.to_string(), WalletErrorCode::NoDebitCurrencyInMint)
+                WalletError::bad_request(value.to_string(), WalletErrorCode::DefaultUnitNotInMint)
             }
             BcrWalletError::InvalidNetwork(_, _) => {
                 WalletError::bad_request(value.to_string(), WalletErrorCode::InvalidNetwork)
@@ -3331,6 +3390,7 @@ mod tests {
             bitcoin_network: "testnet".to_owned(),
             mnemonic: mnemonic.clone(),
             nostr_relays: vec![],
+            default_unit: None,
         };
         let errors = [
             wallet_add(create()).await.err(),

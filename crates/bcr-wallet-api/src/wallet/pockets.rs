@@ -85,7 +85,8 @@ impl Pockets {
         &self.default
     }
 
-    pub fn default_slot(&self) -> &PocketSlot {
+    #[cfg(test)]
+    pub(crate) fn default_slot(&self) -> &PocketSlot {
         self.slots
             .get(&self.default)
             .expect("Pockets::new inserts the default slot")

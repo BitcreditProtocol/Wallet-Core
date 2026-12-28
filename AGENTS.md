@@ -9,7 +9,7 @@ not laws: the developer's instructions win, and if a rule fights the task, say s
 One repository, two build systems: the Cargo workspace under `crates/` is the wallet; the repository
 root is also the Flutter plugin package `wallet_ffi` that wraps it. A Dart call goes `lib/src/rust/api.dart`
 -> `crates/bcr-wallet-ffi/src/api/mod.rs` -> `AppState` (`bcr-wallet-api`) -> `Purse` -> `Wallet` ->
-debit `Pocket`, which talks to the mint over HTTP, `bcr-wallet-persistence` (redb) and `bcr-wallet-transport` (Nostr).
+one `Pocket` per currency unit, which talks to the mint over HTTP, `bcr-wallet-persistence` (redb) and `bcr-wallet-transport` (Nostr).
 
     crates/bcr-wallet-api/          # AppState, purse/wallet/pocket logic, mint and bitcoin clients
     crates/bcr-wallet-persistence/  # redb repositories; redb/migration/ holds schema migrations
@@ -59,8 +59,10 @@ Non-negotiables:
   `crates/bcr-wallet-persistence/src/redb/migration/`, registered in its `mod.rs`; migrations run at
   DB open and are tracked in the `migrations` table. Flag it in the CHANGELOG as
   `(breaking DB change)`, without the migration number.
-- **One currency unit.** The debit unit is Cashu `CurrencyUnit::Sat` from `bcr-common`; wallet
-  creation rejects mints without a `Sat` keyset or with more than one unit. `credit` vs `debit`
+- **One pocket per currency unit.** A wallet opens a `Pocket` for each unit its mint's keysets
+  offer (`wallet/pockets.rs`), and its default unit serves calls that name none. Take the unit from
+  the call, proof, token or transaction and look the pocket up with `Pockets::get`; never add amounts
+  of two units. Onchain mint and melt are always sat (`Pockets::onchain`). `credit` vs `debit`
   in a balance derives from each keyset's `final_expiry`, not from a separate unit; the credit
   pocket and `crsat` were removed in 0.9.0. Do not reintroduce custom unit strings.
 - **`bcr-common` is the protocol.** Pinned by git `rev` in `Cargo.toml` and shared with the
@@ -107,6 +109,9 @@ Traps that cost real time. Append when you hit one; prune when the edge is gone.
    It applies to cargo run inside that directory (rustup installs it with all listed targets),
    not to workspace commands from the root. It is part of the crate hash: bumping it publishes
    new precompiled binaries.
+4. **`migrate_wallet` only sees the pocket tables of the default unit** (`collect_wallet_namespace`).
+   No migration up to 0009 needs more, since pockets of other units started on its layout. The next
+   one that touches a pocket table must cover every unit's tables, also those of units the mint dropped.
 
 ## Hit every surface
 

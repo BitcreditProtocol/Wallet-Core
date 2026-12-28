@@ -1764,27 +1764,6 @@ impl Wallet {
     }
 
     pub async fn recover_pending_stale_proofs(&self) -> Result<BTreeMap<CurrencyUnit, Amount>> {
-        self.recover_pending_stale_proofs_in_slots(self.pockets.iter())
-            .await
-    }
-
-    pub(crate) async fn recover_pending_stale_proofs_default(&self) -> Result<Amount> {
-        let unit = self.pockets.default_unit();
-
-        let recovered = self
-            .recover_pending_stale_proofs_in_slots(std::iter::once((
-                unit,
-                self.pockets.default_slot(),
-            )))
-            .await?;
-
-        Ok(recovered[unit])
-    }
-
-    async fn recover_pending_stale_proofs_in_slots<'a>(
-        &self,
-        slots: impl IntoIterator<Item = (&'a CurrencyUnit, &'a PocketSlot)>,
-    ) -> Result<BTreeMap<CurrencyUnit, Amount>> {
         let infos = self.get_wallet_mint_keyset_infos().await?;
 
         // collect ys for pending transactions, so we don't recover proofs from open transactions
@@ -1801,7 +1780,7 @@ impl Wallet {
 
         let mut recovered = BTreeMap::new();
         let mut first_error = None;
-        for (unit, slot) in slots {
+        for (unit, slot) in self.pockets.iter() {
             // iterate by pocket and unit
             let pending_ys = pending_txs_ys
                 .get(unit)
@@ -2963,24 +2942,23 @@ impl Wallet {
     pub async fn dev_mode_detailed_balance(&self) -> Result<Vec<WalletDetailedBalanceEntry>> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
 
-        let detailed_balance = self
-            .pockets
-            .default_slot()
-            .pocket
-            .dev_mode_detailed_balance(&keysets_info)
-            .await?;
-        let mut res = Vec::with_capacity(detailed_balance.len());
-        for (kid, (final_expiry, amount)) in detailed_balance.into_iter() {
-            res.push(WalletDetailedBalanceEntry {
-                kid,
-                final_expiry,
-                amount,
-            })
+        let mut res = Vec::new();
+        for (unit, slot) in self.pockets.iter() {
+            let detailed_balance = slot.pocket.dev_mode_detailed_balance(&keysets_info).await?;
+            for (kid, (final_expiry, amount)) in detailed_balance.into_iter() {
+                res.push(WalletDetailedBalanceEntry {
+                    kid,
+                    unit: unit.clone(),
+                    final_expiry,
+                    amount,
+                })
+            }
         }
 
-        // sort by final expiry descending, with no final expiry at the end
+        // sort by unit, then by final expiry descending, with no final expiry at the end
         res.sort_by_key(|e| {
             (
+                e.unit.clone(),
                 e.final_expiry.is_none(),
                 std::cmp::Reverse(e.final_expiry.unwrap_or(0)),
             )

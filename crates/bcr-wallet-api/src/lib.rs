@@ -1127,13 +1127,13 @@ impl AppState {
     pub async fn wallet_recover_pending_stale_proofs(
         &self,
         wallet_id: String,
-    ) -> Result<cashu::Amount> {
+    ) -> Result<BTreeMap<CurrencyUnit, cashu::Amount>> {
         tracing::debug!("wallet_recover_pending_stale_proofs({wallet_id})");
 
         let wallet = self.held_wallet(&wallet_id).await?;
         let wlt = wallet.read().await;
 
-        wlt.recover_pending_stale_proofs_default().await
+        wlt.recover_pending_stale_proofs().await
     }
 
     // Refund intermint exchanges whose locktime has passed
@@ -1387,13 +1387,10 @@ impl AppState {
                     );
                 }
             }
-            let recovered = async {
-                let wallet = self.held_wallet(wallet_id).await?;
-                let wlt = wallet.read().await;
-                wlt.recover_pending_stale_proofs().await
-            }
-            .await;
-            match recovered {
+            match self
+                .wallet_recover_pending_stale_proofs(wallet_id.to_owned())
+                .await
+            {
                 Ok(recovered) => {
                     tracing::info!(
                         "Recovered pending stale proofs for wallet {wallet_id}: {recovered:?}"

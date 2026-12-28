@@ -90,6 +90,7 @@ impl WalletBalances {
 #[derive(Debug, Clone)]
 pub struct WalletDetailedBalanceEntry {
     pub kid: ecash::Id,
+    pub unit: CurrencyUnit,
     pub final_expiry: Option<u64>,
     pub amount: cashu::Amount,
 }

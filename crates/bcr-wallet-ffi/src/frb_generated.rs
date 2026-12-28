@@ -3515,12 +3515,14 @@ impl SseDecode for crate::api::CreateWalletRequest {
         let mut var_bitcoinNetwork = <String>::sse_decode(deserializer);
         let mut var_mnemonic = <String>::sse_decode(deserializer);
         let mut var_nostrRelays = <Vec<String>>::sse_decode(deserializer);
+        let mut var_defaultUnit = <Option<String>>::sse_decode(deserializer);
         return crate::api::CreateWalletRequest {
             name: var_name,
             default_mint_url: var_defaultMintUrl,
             bitcoin_network: var_bitcoinNetwork,
             mnemonic: var_mnemonic,
             nostr_relays: var_nostrRelays,
+            default_unit: var_defaultUnit,
         };
     }
 }
@@ -3967,6 +3969,30 @@ impl SseDecode for Vec<crate::api::WalletMintQuote> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::WalletMintQuote>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::WalletUnitAmount> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::WalletUnitAmount>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::WalletUnitBalance> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::WalletUnitBalance>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -4586,13 +4612,9 @@ impl SseDecode for usize {
 impl SseDecode for crate::api::WalletBalanceResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_debit = <u64>::sse_decode(deserializer);
-        let mut var_credit = <u64>::sse_decode(deserializer);
-        let mut var_total = <u64>::sse_decode(deserializer);
+        let mut var_balances = <Vec<crate::api::WalletUnitBalance>>::sse_decode(deserializer);
         return crate::api::WalletBalanceResponse {
-            debit: var_debit,
-            credit: var_credit,
-            total: var_total,
+            balances: var_balances,
         };
     }
 }
@@ -4646,10 +4668,12 @@ impl SseDecode for crate::api::WalletCreateShareableRemotePaymentRequest {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_walletId = <String>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_unit = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         return crate::api::WalletCreateShareableRemotePaymentRequest {
             wallet_id: var_walletId,
             amount: var_amount,
+            unit: var_unit,
             description: var_description,
         };
     }
@@ -4679,10 +4703,12 @@ impl SseDecode for crate::api::WalletDevModeDetailedBalanceEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_kid = <String>::sse_decode(deserializer);
+        let mut var_unit = <String>::sse_decode(deserializer);
         let mut var_finalExpiry = <Option<u64>>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
         return crate::api::WalletDevModeDetailedBalanceEntry {
             kid: var_kid,
+            unit: var_unit,
             final_expiry: var_finalExpiry,
             amount: var_amount,
         };
@@ -4764,7 +4790,7 @@ impl SseDecode for crate::api::WalletErrorCode {
             18 => crate::api::WalletErrorCode::InvalidCurrencyUnit,
             19 => crate::api::WalletErrorCode::NoPrepareRef,
             20 => crate::api::WalletErrorCode::InactiveKeyset,
-            21 => crate::api::WalletErrorCode::NoDebitCurrencyInMint,
+            21 => crate::api::WalletErrorCode::DefaultUnitNotInMint,
             22 => crate::api::WalletErrorCode::InvalidNetwork,
             23 => crate::api::WalletErrorCode::InvalidBitcoinNetwork,
             24 => crate::api::WalletErrorCode::InvalidBitcoinTxId,
@@ -5328,11 +5354,13 @@ impl SseDecode for crate::api::WalletPreparePaymentByContactRequest {
         let mut var_walletId = <String>::sse_decode(deserializer);
         let mut var_contactId = <String>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_unit = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         return crate::api::WalletPreparePaymentByContactRequest {
             wallet_id: var_walletId,
             contact_id: var_contactId,
             amount: var_amount,
+            unit: var_unit,
             description: var_description,
         };
     }
@@ -5344,11 +5372,13 @@ impl SseDecode for crate::api::WalletPreparePaymentByNodeIdRequest {
         let mut var_walletId = <String>::sse_decode(deserializer);
         let mut var_nodeId = <String>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_unit = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         return crate::api::WalletPreparePaymentByNodeIdRequest {
             wallet_id: var_walletId,
             node_id: var_nodeId,
             amount: var_amount,
+            unit: var_unit,
             description: var_description,
         };
     }
@@ -5359,10 +5389,12 @@ impl SseDecode for crate::api::WalletPreparePaymentByTokenRequest {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_walletId = <String>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_unit = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         return crate::api::WalletPreparePaymentByTokenRequest {
             wallet_id: var_walletId,
             amount: var_amount,
+            unit: var_unit,
             description: var_description,
         };
     }
@@ -5507,8 +5539,10 @@ impl SseDecode for crate::api::WalletReclaimTransactionResponse {
 impl SseDecode for crate::api::WalletRecoverStaleTransactionResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut var_amount = <u64>::sse_decode(deserializer);
-        return crate::api::WalletRecoverStaleTransactionResponse { amount: var_amount };
+        let mut var_recovered = <Vec<crate::api::WalletUnitAmount>>::sse_decode(deserializer);
+        return crate::api::WalletRecoverStaleTransactionResponse {
+            recovered: var_recovered,
+        };
     }
 }
 
@@ -5594,12 +5628,14 @@ impl SseDecode for crate::api::WalletRequestPaymentFromContactRequest {
         let mut var_walletId = <String>::sse_decode(deserializer);
         let mut var_contactId = <String>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_unit = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         let mut var_deadline = <Option<u64>>::sse_decode(deserializer);
         return crate::api::WalletRequestPaymentFromContactRequest {
             wallet_id: var_walletId,
             contact_id: var_contactId,
             amount: var_amount,
+            unit: var_unit,
             description: var_description,
             deadline: var_deadline,
         };
@@ -5622,12 +5658,14 @@ impl SseDecode for crate::api::WalletRequestPaymentFromNodeIdRequest {
         let mut var_walletId = <String>::sse_decode(deserializer);
         let mut var_nodeId = <String>::sse_decode(deserializer);
         let mut var_amount = <u64>::sse_decode(deserializer);
+        let mut var_unit = <Option<String>>::sse_decode(deserializer);
         let mut var_description = <Option<String>>::sse_decode(deserializer);
         let mut var_deadline = <Option<u64>>::sse_decode(deserializer);
         return crate::api::WalletRequestPaymentFromNodeIdRequest {
             wallet_id: var_walletId,
             node_id: var_nodeId,
             amount: var_amount,
+            unit: var_unit,
             description: var_description,
             deadline: var_deadline,
         };
@@ -5717,6 +5755,34 @@ impl SseDecode for crate::api::WalletTransactionResponse {
         let mut var_transaction = <crate::api::Transaction>::sse_decode(deserializer);
         return crate::api::WalletTransactionResponse {
             transaction: var_transaction,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletUnitAmount {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_unit = <String>::sse_decode(deserializer);
+        let mut var_amount = <u64>::sse_decode(deserializer);
+        return crate::api::WalletUnitAmount {
+            unit: var_unit,
+            amount: var_amount,
+        };
+    }
+}
+
+impl SseDecode for crate::api::WalletUnitBalance {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_unit = <String>::sse_decode(deserializer);
+        let mut var_debit = <u64>::sse_decode(deserializer);
+        let mut var_credit = <u64>::sse_decode(deserializer);
+        let mut var_total = <u64>::sse_decode(deserializer);
+        return crate::api::WalletUnitBalance {
+            unit: var_unit,
+            debit: var_debit,
+            credit: var_credit,
+            total: var_total,
         };
     }
 }
@@ -6087,6 +6153,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CreateWalletRequest {
             self.bitcoin_network.into_into_dart().into_dart(),
             self.mnemonic.into_into_dart().into_dart(),
             self.nostr_relays.into_into_dart().into_dart(),
+            self.default_unit.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7021,12 +7088,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::TransactionStatus>
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::WalletBalanceResponse {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [
-            self.debit.into_into_dart().into_dart(),
-            self.credit.into_into_dart().into_dart(),
-            self.total.into_into_dart().into_dart(),
-        ]
-        .into_dart()
+        [self.balances.into_into_dart().into_dart()].into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
@@ -7123,6 +7185,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletCreateShareableRemotePa
         [
             self.wallet_id.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -7182,6 +7245,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletDevModeDetailedBalanceE
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.kid.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.final_expiry.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
         ]
@@ -7297,7 +7361,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletErrorCode {
             Self::InvalidCurrencyUnit => 18.into_dart(),
             Self::NoPrepareRef => 19.into_dart(),
             Self::InactiveKeyset => 20.into_dart(),
-            Self::NoDebitCurrencyInMint => 21.into_dart(),
+            Self::DefaultUnitNotInMint => 21.into_dart(),
             Self::InvalidNetwork => 22.into_dart(),
             Self::InvalidBitcoinNetwork => 23.into_dart(),
             Self::InvalidBitcoinTxId => 24.into_dart(),
@@ -8145,6 +8209,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletPreparePaymentByContact
             self.wallet_id.into_into_dart().into_dart(),
             self.contact_id.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -8168,6 +8233,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletPreparePaymentByNodeIdR
             self.wallet_id.into_into_dart().into_dart(),
             self.node_id.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -8190,6 +8256,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletPreparePaymentByTokenRe
         [
             self.wallet_id.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -8450,7 +8517,7 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletReclaimTransactionRespo
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::WalletRecoverStaleTransactionResponse {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
-        [self.amount.into_into_dart().into_dart()].into_dart()
+        [self.recovered.into_into_dart().into_dart()].into_dart()
     }
 }
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
@@ -8597,6 +8664,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletRequestPaymentFromConta
             self.wallet_id.into_into_dart().into_dart(),
             self.contact_id.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
             self.deadline.into_into_dart().into_dart(),
         ]
@@ -8638,6 +8706,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::WalletRequestPaymentFromNodeI
             self.wallet_id.into_into_dart().into_dart(),
             self.node_id.into_into_dart().into_dart(),
             self.amount.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.description.into_into_dart().into_dart(),
             self.deadline.into_into_dart().into_dart(),
         ]
@@ -8803,6 +8872,44 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletTransactionResponse>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletUnitAmount {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.unit.into_into_dart().into_dart(),
+            self.amount.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::WalletUnitAmount {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletUnitAmount>
+    for crate::api::WalletUnitAmount
+{
+    fn into_into_dart(self) -> crate::api::WalletUnitAmount {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WalletUnitBalance {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.unit.into_into_dart().into_dart(),
+            self.debit.into_into_dart().into_dart(),
+            self.credit.into_into_dart().into_dart(),
+            self.total.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::WalletUnitBalance {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WalletUnitBalance>
+    for crate::api::WalletUnitBalance
+{
+    fn into_into_dart(self) -> crate::api::WalletUnitBalance {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::WalletsIdsResponse {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [self.ids.into_into_dart().into_dart()].into_dart()
@@ -8959,6 +9066,7 @@ impl SseEncode for crate::api::CreateWalletRequest {
         <String>::sse_encode(self.bitcoin_network, serializer);
         <String>::sse_encode(self.mnemonic, serializer);
         <Vec<String>>::sse_encode(self.nostr_relays, serializer);
+        <Option<String>>::sse_encode(self.default_unit, serializer);
     }
 }
 
@@ -9302,6 +9410,26 @@ impl SseEncode for Vec<crate::api::WalletMintQuote> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::WalletMintQuote>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::WalletUnitAmount> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::WalletUnitAmount>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::WalletUnitBalance> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::WalletUnitBalance>::sse_encode(item, serializer);
         }
     }
 }
@@ -9831,9 +9959,7 @@ impl SseEncode for usize {
 impl SseEncode for crate::api::WalletBalanceResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <u64>::sse_encode(self.debit, serializer);
-        <u64>::sse_encode(self.credit, serializer);
-        <u64>::sse_encode(self.total, serializer);
+        <Vec<crate::api::WalletUnitBalance>>::sse_encode(self.balances, serializer);
     }
 }
 
@@ -9873,6 +9999,7 @@ impl SseEncode for crate::api::WalletCreateShareableRemotePaymentRequest {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.wallet_id, serializer);
         <u64>::sse_encode(self.amount, serializer);
+        <Option<String>>::sse_encode(self.unit, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
     }
 }
@@ -9896,6 +10023,7 @@ impl SseEncode for crate::api::WalletDevModeDetailedBalanceEntry {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.kid, serializer);
+        <String>::sse_encode(self.unit, serializer);
         <Option<u64>>::sse_encode(self.final_expiry, serializer);
         <u64>::sse_encode(self.amount, serializer);
     }
@@ -9959,7 +10087,7 @@ impl SseEncode for crate::api::WalletErrorCode {
                 crate::api::WalletErrorCode::InvalidCurrencyUnit => 18,
                 crate::api::WalletErrorCode::NoPrepareRef => 19,
                 crate::api::WalletErrorCode::InactiveKeyset => 20,
-                crate::api::WalletErrorCode::NoDebitCurrencyInMint => 21,
+                crate::api::WalletErrorCode::DefaultUnitNotInMint => 21,
                 crate::api::WalletErrorCode::InvalidNetwork => 22,
                 crate::api::WalletErrorCode::InvalidBitcoinNetwork => 23,
                 crate::api::WalletErrorCode::InvalidBitcoinTxId => 24,
@@ -10381,6 +10509,7 @@ impl SseEncode for crate::api::WalletPreparePaymentByContactRequest {
         <String>::sse_encode(self.wallet_id, serializer);
         <String>::sse_encode(self.contact_id, serializer);
         <u64>::sse_encode(self.amount, serializer);
+        <Option<String>>::sse_encode(self.unit, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
     }
 }
@@ -10391,6 +10520,7 @@ impl SseEncode for crate::api::WalletPreparePaymentByNodeIdRequest {
         <String>::sse_encode(self.wallet_id, serializer);
         <String>::sse_encode(self.node_id, serializer);
         <u64>::sse_encode(self.amount, serializer);
+        <Option<String>>::sse_encode(self.unit, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
     }
 }
@@ -10400,6 +10530,7 @@ impl SseEncode for crate::api::WalletPreparePaymentByTokenRequest {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.wallet_id, serializer);
         <u64>::sse_encode(self.amount, serializer);
+        <Option<String>>::sse_encode(self.unit, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
     }
 }
@@ -10501,7 +10632,7 @@ impl SseEncode for crate::api::WalletReclaimTransactionResponse {
 impl SseEncode for crate::api::WalletRecoverStaleTransactionResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <u64>::sse_encode(self.amount, serializer);
+        <Vec<crate::api::WalletUnitAmount>>::sse_encode(self.recovered, serializer);
     }
 }
 
@@ -10563,6 +10694,7 @@ impl SseEncode for crate::api::WalletRequestPaymentFromContactRequest {
         <String>::sse_encode(self.wallet_id, serializer);
         <String>::sse_encode(self.contact_id, serializer);
         <u64>::sse_encode(self.amount, serializer);
+        <Option<String>>::sse_encode(self.unit, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
         <Option<u64>>::sse_encode(self.deadline, serializer);
     }
@@ -10581,6 +10713,7 @@ impl SseEncode for crate::api::WalletRequestPaymentFromNodeIdRequest {
         <String>::sse_encode(self.wallet_id, serializer);
         <String>::sse_encode(self.node_id, serializer);
         <u64>::sse_encode(self.amount, serializer);
+        <Option<String>>::sse_encode(self.unit, serializer);
         <Option<String>>::sse_encode(self.description, serializer);
         <Option<u64>>::sse_encode(self.deadline, serializer);
     }
@@ -10644,6 +10777,24 @@ impl SseEncode for crate::api::WalletTransactionResponse {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::Transaction>::sse_encode(self.transaction, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletUnitAmount {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.unit, serializer);
+        <u64>::sse_encode(self.amount, serializer);
+    }
+}
+
+impl SseEncode for crate::api::WalletUnitBalance {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.unit, serializer);
+        <u64>::sse_encode(self.debit, serializer);
+        <u64>::sse_encode(self.credit, serializer);
+        <u64>::sse_encode(self.total, serializer);
     }
 }
 

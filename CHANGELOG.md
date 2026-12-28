@@ -29,7 +29,14 @@
 * A wallet holds one pocket for each currency unit its mint's keysets offer, a mint with several units is no longer rejected
     * A unit the mint adds gets its pocket the next time the wallet is opened, one the mint drops is hidden and its e-cash kept
     * `wallet_migrate_rabid` moves every unit the substitute offers, the others stay behind until it does, and fails with `DefaultUnitNotInMint` if it lacks the default unit
+* `CreateWalletRequest.default_unit` for `wallet_add` and `wallet_restore` is the unit of calls that name none, sat if not given
+    * CLI: `--default-unit` for `add_wallet` and `restore_wallet`, `info` lists the balance of each unit
+* Optional `unit` for `wallet_prepare_pay_by_token`, `wallet_prepare_pay_to_contact`, `wallet_prepare_pay_to_node_id`, `wallet_request_payment_from_contact`, `wallet_request_payment_from_node_id` and `wallet_create_shareable_remote_payment_request`, fails with `InvalidCurrencyUnit` if the wallet does not hold it
+* `wallet_get_balance` returns `balances` with one `WalletUnitBalance` for each unit (breaking), `wallet_get_currency_unit` names the default one
+* `wallet_recover_pending_stale_proofs` covers every unit and returns `recovered` with one `WalletUnitAmount` for each (breaking)
+* `wallet_dev_mode_get_detailed_balance` covers every unit, each entry carries its `unit`
 * Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
+* Rename `WalletErrorCode.NoDebitCurrencyInMint` to `DefaultUnitNotInMint` (breaking)
 
 # 0.9.18
 

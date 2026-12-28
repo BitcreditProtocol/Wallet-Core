@@ -452,6 +452,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WalletMintQuote> dco_decode_list_wallet_mint_quote(dynamic raw);
 
   @protected
+  List<WalletUnitAmount> dco_decode_list_wallet_unit_amount(dynamic raw);
+
+  @protected
+  List<WalletUnitBalance> dco_decode_list_wallet_unit_balance(dynamic raw);
+
+  @protected
   MigrateRabidResponse dco_decode_migrate_rabid_response(dynamic raw);
 
   @protected
@@ -937,6 +943,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletTransactionResponse dco_decode_wallet_transaction_response(dynamic raw);
+
+  @protected
+  WalletUnitAmount dco_decode_wallet_unit_amount(dynamic raw);
+
+  @protected
+  WalletUnitBalance dco_decode_wallet_unit_balance(dynamic raw);
 
   @protected
   WalletsIdsResponse dco_decode_wallets_ids_response(dynamic raw);
@@ -1475,6 +1487,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<WalletMintQuote> sse_decode_list_wallet_mint_quote(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WalletUnitAmount> sse_decode_list_wallet_unit_amount(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<WalletUnitBalance> sse_decode_list_wallet_unit_balance(
     SseDeserializer deserializer,
   );
 
@@ -2096,6 +2118,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WalletTransactionResponse sse_decode_wallet_transaction_response(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  WalletUnitAmount sse_decode_wallet_unit_amount(SseDeserializer deserializer);
+
+  @protected
+  WalletUnitBalance sse_decode_wallet_unit_balance(
     SseDeserializer deserializer,
   );
 
@@ -2746,6 +2776,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_wallet_mint_quote(
     List<WalletMintQuote> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_wallet_unit_amount(
+    List<WalletUnitAmount> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_wallet_unit_balance(
+    List<WalletUnitBalance> self,
     SseSerializer serializer,
   );
 
@@ -3505,6 +3547,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_wallet_transaction_response(
     WalletTransactionResponse self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_unit_amount(
+    WalletUnitAmount self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_wallet_unit_balance(
+    WalletUnitBalance self,
     SseSerializer serializer,
   );
 

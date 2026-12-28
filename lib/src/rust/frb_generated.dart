@@ -4010,14 +4010,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CreateWalletRequest dco_decode_create_wallet_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return CreateWalletRequest(
       name: dco_decode_String(arr[0]),
       defaultMintUrl: dco_decode_String(arr[1]),
       bitcoinNetwork: dco_decode_String(arr[2]),
       mnemonic: dco_decode_String(arr[3]),
       nostrRelays: dco_decode_list_String(arr[4]),
+      defaultUnit: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -4339,6 +4340,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<WalletMintQuote> dco_decode_list_wallet_mint_quote(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_wallet_mint_quote).toList();
+  }
+
+  @protected
+  List<WalletUnitAmount> dco_decode_list_wallet_unit_amount(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_wallet_unit_amount).toList();
+  }
+
+  @protected
+  List<WalletUnitBalance> dco_decode_list_wallet_unit_balance(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_wallet_unit_balance).toList();
   }
 
   @protected
@@ -4809,12 +4822,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WalletBalanceResponse dco_decode_wallet_balance_response(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
     return WalletBalanceResponse(
-      debit: dco_decode_u_64(arr[0]),
-      credit: dco_decode_u_64(arr[1]),
-      total: dco_decode_u_64(arr[2]),
+      balances: dco_decode_list_wallet_unit_balance(arr[0]),
     );
   }
 
@@ -4874,12 +4885,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_create_shareable_remote_payment_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return WalletCreateShareableRemotePaymentRequest(
       walletId: dco_decode_String(arr[0]),
       amount: dco_decode_u_64(arr[1]),
-      description: dco_decode_opt_String(arr[2]),
+      unit: dco_decode_opt_String(arr[2]),
+      description: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -4912,12 +4924,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_dev_mode_detailed_balance_entry(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return WalletDevModeDetailedBalanceEntry(
       kid: dco_decode_String(arr[0]),
-      finalExpiry: dco_decode_opt_box_autoadd_u_64(arr[1]),
-      amount: dco_decode_u_64(arr[2]),
+      unit: dco_decode_String(arr[1]),
+      finalExpiry: dco_decode_opt_box_autoadd_u_64(arr[2]),
+      amount: dco_decode_u_64(arr[3]),
     );
   }
 
@@ -5468,13 +5481,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_prepare_payment_by_contact_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return WalletPreparePaymentByContactRequest(
       walletId: dco_decode_String(arr[0]),
       contactId: dco_decode_String(arr[1]),
       amount: dco_decode_u_64(arr[2]),
-      description: dco_decode_opt_String(arr[3]),
+      unit: dco_decode_opt_String(arr[3]),
+      description: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -5483,13 +5497,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_prepare_payment_by_node_id_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return WalletPreparePaymentByNodeIdRequest(
       walletId: dco_decode_String(arr[0]),
       nodeId: dco_decode_String(arr[1]),
       amount: dco_decode_u_64(arr[2]),
-      description: dco_decode_opt_String(arr[3]),
+      unit: dco_decode_opt_String(arr[3]),
+      description: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -5498,12 +5513,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_prepare_payment_by_token_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return WalletPreparePaymentByTokenRequest(
       walletId: dco_decode_String(arr[0]),
       amount: dco_decode_u_64(arr[1]),
-      description: dco_decode_opt_String(arr[2]),
+      unit: dco_decode_opt_String(arr[2]),
+      description: dco_decode_opt_String(arr[3]),
     );
   }
 
@@ -5666,7 +5682,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (arr.length != 1)
       throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
     return WalletRecoverStaleTransactionResponse(
-      amount: dco_decode_u_64(arr[0]),
+      recovered: dco_decode_list_wallet_unit_amount(arr[0]),
     );
   }
 
@@ -5755,14 +5771,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_request_payment_from_contact_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return WalletRequestPaymentFromContactRequest(
       walletId: dco_decode_String(arr[0]),
       contactId: dco_decode_String(arr[1]),
       amount: dco_decode_u_64(arr[2]),
-      description: dco_decode_opt_String(arr[3]),
-      deadline: dco_decode_opt_box_autoadd_u_64(arr[4]),
+      unit: dco_decode_opt_String(arr[3]),
+      description: dco_decode_opt_String(arr[4]),
+      deadline: dco_decode_opt_box_autoadd_u_64(arr[5]),
     );
   }
 
@@ -5783,14 +5800,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   dco_decode_wallet_request_payment_from_node_id_request(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return WalletRequestPaymentFromNodeIdRequest(
       walletId: dco_decode_String(arr[0]),
       nodeId: dco_decode_String(arr[1]),
       amount: dco_decode_u_64(arr[2]),
-      description: dco_decode_opt_String(arr[3]),
-      deadline: dco_decode_opt_box_autoadd_u_64(arr[4]),
+      unit: dco_decode_opt_String(arr[3]),
+      description: dco_decode_opt_String(arr[4]),
+      deadline: dco_decode_opt_box_autoadd_u_64(arr[5]),
     );
   }
 
@@ -5888,6 +5906,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
     return WalletTransactionResponse(
       transaction: dco_decode_transaction(arr[0]),
+    );
+  }
+
+  @protected
+  WalletUnitAmount dco_decode_wallet_unit_amount(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return WalletUnitAmount(
+      unit: dco_decode_String(arr[0]),
+      amount: dco_decode_u_64(arr[1]),
+    );
+  }
+
+  @protected
+  WalletUnitBalance dco_decode_wallet_unit_balance(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return WalletUnitBalance(
+      unit: dco_decode_String(arr[0]),
+      debit: dco_decode_u_64(arr[1]),
+      credit: dco_decode_u_64(arr[2]),
+      total: dco_decode_u_64(arr[3]),
     );
   }
 
@@ -6562,12 +6606,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bitcoinNetwork = sse_decode_String(deserializer);
     var var_mnemonic = sse_decode_String(deserializer);
     var var_nostrRelays = sse_decode_list_String(deserializer);
+    var var_defaultUnit = sse_decode_opt_String(deserializer);
     return CreateWalletRequest(
       name: var_name,
       defaultMintUrl: var_defaultMintUrl,
       bitcoinNetwork: var_bitcoinNetwork,
       mnemonic: var_mnemonic,
       nostrRelays: var_nostrRelays,
+      defaultUnit: var_defaultUnit,
     );
   }
 
@@ -7029,6 +7075,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <WalletMintQuote>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_wallet_mint_quote(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WalletUnitAmount> sse_decode_list_wallet_unit_amount(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WalletUnitAmount>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_wallet_unit_amount(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<WalletUnitBalance> sse_decode_list_wallet_unit_balance(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WalletUnitBalance>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_wallet_unit_balance(deserializer));
     }
     return ans_;
   }
@@ -7579,14 +7653,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_debit = sse_decode_u_64(deserializer);
-    var var_credit = sse_decode_u_64(deserializer);
-    var var_total = sse_decode_u_64(deserializer);
-    return WalletBalanceResponse(
-      debit: var_debit,
-      credit: var_credit,
-      total: var_total,
-    );
+    var var_balances = sse_decode_list_wallet_unit_balance(deserializer);
+    return WalletBalanceResponse(balances: var_balances);
   }
 
   @protected
@@ -7647,10 +7715,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_walletId = sse_decode_String(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
+    var var_unit = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     return WalletCreateShareableRemotePaymentRequest(
       walletId: var_walletId,
       amount: var_amount,
+      unit: var_unit,
       description: var_description,
     );
   }
@@ -7685,10 +7755,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_kid = sse_decode_String(deserializer);
+    var var_unit = sse_decode_String(deserializer);
     var var_finalExpiry = sse_decode_opt_box_autoadd_u_64(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
     return WalletDevModeDetailedBalanceEntry(
       kid: var_kid,
+      unit: var_unit,
       finalExpiry: var_finalExpiry,
       amount: var_amount,
     );
@@ -8253,11 +8325,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_walletId = sse_decode_String(deserializer);
     var var_contactId = sse_decode_String(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
+    var var_unit = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     return WalletPreparePaymentByContactRequest(
       walletId: var_walletId,
       contactId: var_contactId,
       amount: var_amount,
+      unit: var_unit,
       description: var_description,
     );
   }
@@ -8271,11 +8345,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_walletId = sse_decode_String(deserializer);
     var var_nodeId = sse_decode_String(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
+    var var_unit = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     return WalletPreparePaymentByNodeIdRequest(
       walletId: var_walletId,
       nodeId: var_nodeId,
       amount: var_amount,
+      unit: var_unit,
       description: var_description,
     );
   }
@@ -8288,10 +8364,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_walletId = sse_decode_String(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
+    var var_unit = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     return WalletPreparePaymentByTokenRequest(
       walletId: var_walletId,
       amount: var_amount,
+      unit: var_unit,
       description: var_description,
     );
   }
@@ -8435,8 +8513,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_amount = sse_decode_u_64(deserializer);
-    return WalletRecoverStaleTransactionResponse(amount: var_amount);
+    var var_recovered = sse_decode_list_wallet_unit_amount(deserializer);
+    return WalletRecoverStaleTransactionResponse(recovered: var_recovered);
   }
 
   @protected
@@ -8522,12 +8600,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_walletId = sse_decode_String(deserializer);
     var var_contactId = sse_decode_String(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
+    var var_unit = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     var var_deadline = sse_decode_opt_box_autoadd_u_64(deserializer);
     return WalletRequestPaymentFromContactRequest(
       walletId: var_walletId,
       contactId: var_contactId,
       amount: var_amount,
+      unit: var_unit,
       description: var_description,
       deadline: var_deadline,
     );
@@ -8554,12 +8634,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_walletId = sse_decode_String(deserializer);
     var var_nodeId = sse_decode_String(deserializer);
     var var_amount = sse_decode_u_64(deserializer);
+    var var_unit = sse_decode_opt_String(deserializer);
     var var_description = sse_decode_opt_String(deserializer);
     var var_deadline = sse_decode_opt_box_autoadd_u_64(deserializer);
     return WalletRequestPaymentFromNodeIdRequest(
       walletId: var_walletId,
       nodeId: var_nodeId,
       amount: var_amount,
+      unit: var_unit,
       description: var_description,
       deadline: var_deadline,
     );
@@ -8651,6 +8733,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_transaction = sse_decode_transaction(deserializer);
     return WalletTransactionResponse(transaction: var_transaction);
+  }
+
+  @protected
+  WalletUnitAmount sse_decode_wallet_unit_amount(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_unit = sse_decode_String(deserializer);
+    var var_amount = sse_decode_u_64(deserializer);
+    return WalletUnitAmount(unit: var_unit, amount: var_amount);
+  }
+
+  @protected
+  WalletUnitBalance sse_decode_wallet_unit_balance(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_unit = sse_decode_String(deserializer);
+    var var_debit = sse_decode_u_64(deserializer);
+    var var_credit = sse_decode_u_64(deserializer);
+    var var_total = sse_decode_u_64(deserializer);
+    return WalletUnitBalance(
+      unit: var_unit,
+      debit: var_debit,
+      credit: var_credit,
+      total: var_total,
+    );
   }
 
   @protected
@@ -9387,6 +9494,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.bitcoinNetwork, serializer);
     sse_encode_String(self.mnemonic, serializer);
     sse_encode_list_String(self.nostrRelays, serializer);
+    sse_encode_opt_String(self.defaultUnit, serializer);
   }
 
   @protected
@@ -9781,6 +9889,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_wallet_mint_quote(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_wallet_unit_amount(
+    List<WalletUnitAmount> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_wallet_unit_amount(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_wallet_unit_balance(
+    List<WalletUnitBalance> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_wallet_unit_balance(item, serializer);
     }
   }
 
@@ -10266,9 +10398,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_u_64(self.debit, serializer);
-    sse_encode_u_64(self.credit, serializer);
-    sse_encode_u_64(self.total, serializer);
+    sse_encode_list_wallet_unit_balance(self.balances, serializer);
   }
 
   @protected
@@ -10318,6 +10448,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.walletId, serializer);
     sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_String(self.unit, serializer);
     sse_encode_opt_String(self.description, serializer);
   }
 
@@ -10347,6 +10478,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.kid, serializer);
+    sse_encode_String(self.unit, serializer);
     sse_encode_opt_box_autoadd_u_64(self.finalExpiry, serializer);
     sse_encode_u_64(self.amount, serializer);
   }
@@ -10810,6 +10942,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.walletId, serializer);
     sse_encode_String(self.contactId, serializer);
     sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_String(self.unit, serializer);
     sse_encode_opt_String(self.description, serializer);
   }
 
@@ -10822,6 +10955,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.walletId, serializer);
     sse_encode_String(self.nodeId, serializer);
     sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_String(self.unit, serializer);
     sse_encode_opt_String(self.description, serializer);
   }
 
@@ -10833,6 +10967,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.walletId, serializer);
     sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_String(self.unit, serializer);
     sse_encode_opt_String(self.description, serializer);
   }
 
@@ -10960,7 +11095,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_u_64(self.amount, serializer);
+    sse_encode_list_wallet_unit_amount(self.recovered, serializer);
   }
 
   @protected
@@ -11035,6 +11170,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.walletId, serializer);
     sse_encode_String(self.contactId, serializer);
     sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_String(self.unit, serializer);
     sse_encode_opt_String(self.description, serializer);
     sse_encode_opt_box_autoadd_u_64(self.deadline, serializer);
   }
@@ -11057,6 +11193,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.walletId, serializer);
     sse_encode_String(self.nodeId, serializer);
     sse_encode_u_64(self.amount, serializer);
+    sse_encode_opt_String(self.unit, serializer);
     sse_encode_opt_String(self.description, serializer);
     sse_encode_opt_box_autoadd_u_64(self.deadline, serializer);
   }
@@ -11136,6 +11273,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_transaction(self.transaction, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_unit_amount(
+    WalletUnitAmount self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.unit, serializer);
+    sse_encode_u_64(self.amount, serializer);
+  }
+
+  @protected
+  void sse_encode_wallet_unit_balance(
+    WalletUnitBalance self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.unit, serializer);
+    sse_encode_u_64(self.debit, serializer);
+    sse_encode_u_64(self.credit, serializer);
+    sse_encode_u_64(self.total, serializer);
   }
 
   @protected
