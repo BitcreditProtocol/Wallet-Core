@@ -645,7 +645,7 @@ pub async fn wallet_prepare_pay_by_token(
 ) -> Result<WalletPreparePaymentResponse, WalletError> {
     let app_state = get_app_state().await;
     let payment_summary = app_state
-        .wallet_prepare_pay_by_token(req.wallet_id, req.amount, req.description)
+        .wallet_prepare_pay_by_token(req.wallet_id, req.amount, None, req.description)
         .await?;
     Ok(WalletPreparePaymentResponse {
         payment_summary: PaymentSummary {
@@ -977,7 +977,13 @@ pub async fn wallet_prepare_pay_to_contact(
 ) -> Result<WalletPreparePaymentResponse, WalletError> {
     let app_state = get_app_state().await;
     let payment_summary = app_state
-        .wallet_prepare_pay_to_contact(req.wallet_id, req.contact_id, req.amount, req.description)
+        .wallet_prepare_pay_to_contact(
+            req.wallet_id,
+            req.contact_id,
+            req.amount,
+            None,
+            req.description,
+        )
         .await?;
     Ok(WalletPreparePaymentResponse {
         payment_summary: PaymentSummary {
@@ -1013,7 +1019,13 @@ pub async fn wallet_prepare_pay_to_node_id(
 ) -> Result<WalletPreparePaymentResponse, WalletError> {
     let app_state = get_app_state().await;
     let payment_summary = app_state
-        .wallet_prepare_pay_to_node_id(req.wallet_id, req.node_id, req.amount, req.description)
+        .wallet_prepare_pay_to_node_id(
+            req.wallet_id,
+            req.node_id,
+            req.amount,
+            None,
+            req.description,
+        )
         .await?;
     Ok(WalletPreparePaymentResponse {
         payment_summary: PaymentSummary {
@@ -1053,6 +1065,7 @@ pub async fn wallet_request_payment_from_contact(
             req.wallet_id,
             req.contact_id,
             req.amount,
+            None,
             req.description,
             req.deadline,
         )
@@ -1072,6 +1085,7 @@ pub async fn wallet_request_payment_from_node_id(
             req.wallet_id,
             req.node_id,
             req.amount,
+            None,
             req.description,
             req.deadline,
         )
@@ -1117,7 +1131,12 @@ pub async fn wallet_create_shareable_remote_payment_request(
 ) -> Result<WalletCreateShareableRemotePaymentResponse, WalletError> {
     let app_state = get_app_state().await;
     let (payment_request_id, payment_request) = app_state
-        .wallet_create_shareable_remote_payment_request(req.wallet_id, req.amount, req.description)
+        .wallet_create_shareable_remote_payment_request(
+            req.wallet_id,
+            req.amount,
+            None,
+            req.description,
+        )
         .await?;
     Ok(WalletCreateShareableRemotePaymentResponse {
         payment_request_id,

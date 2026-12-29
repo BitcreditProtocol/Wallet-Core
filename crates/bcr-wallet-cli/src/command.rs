@@ -260,7 +260,7 @@ pub async fn cmd_pay_by_token(
 ) -> Result<(String, PayByTokenOut)> {
     let mut res = String::new();
     let payment_summary = app_state
-        .wallet_prepare_pay_by_token(id.to_owned(), amount, description)
+        .wallet_prepare_pay_by_token(id.to_owned(), amount, None, description)
         .await?;
 
     info!(
@@ -309,7 +309,13 @@ pub async fn cmd_pay_to_contact(
     description: Option<String>,
 ) -> Result<String> {
     let payment_summary = app_state
-        .wallet_prepare_pay_to_contact(id.to_owned(), contact_id.to_owned(), amount, description)
+        .wallet_prepare_pay_to_contact(
+            id.to_owned(),
+            contact_id.to_owned(),
+            amount,
+            None,
+            description,
+        )
         .await?;
 
     info!(
@@ -340,7 +346,7 @@ pub async fn cmd_pay_to_node_id(
     description: Option<String>,
 ) -> Result<String> {
     let payment_summary = app_state
-        .wallet_prepare_pay_to_node_id(id.to_owned(), node_id.to_owned(), amount, description)
+        .wallet_prepare_pay_to_node_id(id.to_owned(), node_id.to_owned(), amount, None, description)
         .await?;
 
     info!(
@@ -876,7 +882,7 @@ pub async fn cmd_create_shareable_payment_request(
 ) -> Result<String> {
     let mut res = String::new();
     let (req_id, req) = app_state
-        .wallet_create_shareable_remote_payment_request(id.to_owned(), amount, None)
+        .wallet_create_shareable_remote_payment_request(id.to_owned(), amount, None, None)
         .await?;
     push_break(&mut res);
     push_break(&mut res);
@@ -940,6 +946,7 @@ pub async fn cmd_request_payment_from_contact(
             amount,
             None,
             None,
+            None,
         )
         .await?;
     Ok(format_payment_request(
@@ -957,7 +964,14 @@ pub async fn cmd_request_payment_from_node_id(
     amount: u64,
 ) -> Result<String> {
     app_state
-        .wallet_request_payment_from_node_id(id.to_owned(), node_id.to_owned(), amount, None, None)
+        .wallet_request_payment_from_node_id(
+            id.to_owned(),
+            node_id.to_owned(),
+            amount,
+            None,
+            None,
+            None,
+        )
         .await?;
     Ok(format_payment_request(
         &format!("Node ID {node_id}"),

@@ -352,7 +352,7 @@ impl WalletApi for super::Wallet {
             ptype,
             memo,
         } = p_ref;
-        self.pockets.get(&unit)?;
+        let slot = self.pockets.get(&unit)?;
         match ptype {
             WalletPaymentType::Token => {
                 // Handle Wallet Mint Offline Case
@@ -372,15 +372,13 @@ impl WalletApi for super::Wallet {
                 };
 
                 let (proofs, token, _reservation) = {
-                    let (p, reservation) = self
-                        .pockets
-                        .default_slot()
+                    let (p, reservation) = slot
                         .pocket
                         .send_proofs(request_id, &infos, self.client.clone(), self.swap_config())
                         .await?;
                     let mut token = BitcrTokenV5::new(
                         self.clowder_node_id(),
-                        self.unit(),
+                        unit.clone(),
                         p.values()
                             .cloned()
                             .map(ecash::Proof::try_from)
@@ -419,9 +417,7 @@ impl WalletApi for super::Wallet {
                 Ok((tx_id, Some(token)))
             }
             WalletPaymentType::OnChain => {
-                let (btc_tx_id, melt_quote_id, proofs, _reservation) = self
-                    .pockets
-                    .default_slot()
+                let (btc_tx_id, melt_quote_id, proofs, _reservation) = slot
                     .pocket
                     .pay_onchain_melt(request_id, self.client.clone())
                     .await?;
@@ -457,9 +453,7 @@ impl WalletApi for super::Wallet {
             } => {
                 let relays = self.resolve_relays_for_node(&node_id).await;
 
-                let (proofs, _reservation) = self
-                    .pockets
-                    .default_slot()
+                let (proofs, _reservation) = slot
                     .pocket
                     .send_proofs(request_id, &infos, self.client.clone(), self.swap_config())
                     .await?;
@@ -1155,15 +1149,10 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        self.pockets.get(&unit)?;
+        let slot = self.pockets.get(&unit)?;
         let infos = self.get_wallet_mint_keyset_infos().await?;
 
-        let s_summary = self
-            .pockets
-            .default_slot()
-            .pocket
-            .prepare_send(amount, &infos)
-            .await?;
+        let s_summary = slot.pocket.prepare_send(amount, &infos).await?;
         let summary = PaymentSummary::from(s_summary);
         let pref = PayReference {
             request_id: summary.request_id,
@@ -1183,7 +1172,7 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        self.pockets.get(&unit)?;
+        let slot = self.pockets.get(&unit)?;
 
         let Some(contact) = self.contact_repo.get_contact(contact_id).await? else {
             return Err(Error::ContactNotFound(contact_id.to_string()));
@@ -1192,7 +1181,7 @@ impl WalletApi for super::Wallet {
             return Err(Error::ContactMustHaveNodeId(contact.id.to_string()));
         };
         self.refresh_contact_relays(&contact.id).await;
-        self.prepare_pay_node_id(node_id, amount, None, description)
+        self.prepare_pay_node_id(slot, node_id, amount, None, description)
             .await
     }
 
@@ -1203,11 +1192,11 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<PaymentSummary> {
-        self.pockets.get(&unit)?;
+        let slot = self.pockets.get(&unit)?;
         if node_id.network() != self.network() {
             return Err(Error::InvalidNetwork(self.network(), node_id.network()));
         }
-        self.prepare_pay_node_id(node_id, amount, None, description)
+        self.prepare_pay_node_id(slot, node_id, amount, None, description)
             .await
     }
 
@@ -1229,7 +1218,7 @@ impl WalletApi for super::Wallet {
         tracing::warn!(
             "Pay by Token: Wallet mint is offline - find substitute and attempt offline exchange for tokens"
         );
-        self.pockets.get(&unit)?;
+        let slot = self.pockets.get(&unit)?;
         if let Some(substitute) = self.mint_substitute().await? {
             tracing::info!("Substitute found: {}", substitute.mint);
             // Create substitute client
@@ -1256,9 +1245,7 @@ impl WalletApi for super::Wallet {
             // Get keyset infos from substitute
             // Get local proofs
             tracing::debug!("Offline Pay by Token: Get Local Proofs");
-            let (send_amount, local_proofs, _reservation) = self
-                .pockets
-                .default_slot()
+            let (send_amount, local_proofs, _reservation) = slot
                 .pocket
                 .return_proofs_to_send_for_offline_payment(request_id)
                 .await?;
@@ -1268,7 +1255,7 @@ impl WalletApi for super::Wallet {
                 Token::BitcrV5(
                     BitcrTokenV5::new(
                         self.clowder_node_id(),
-                        self.unit(),
+                        unit.clone(),
                         local_proofs
                             .values()
                             .cloned()
@@ -1282,6 +1269,7 @@ impl WalletApi for super::Wallet {
             // Do offline exchange
             let substitute_proofs = self
                 .offline_exchange(
+                    slot,
                     substitute_client.as_ref(),
                     local_proofs.into_values().collect(),
                     substitute_clowder_id,
@@ -1310,9 +1298,7 @@ impl WalletApi for super::Wallet {
                 transaction: None,
             };
             // Swap to unlocked substitute proofs to target
-            let unlocked_sending_proofs = self
-                .pockets
-                .default_slot()
+            let unlocked_sending_proofs = slot
                 .pocket
                 .swap_to_unlocked_substitute_proofs(
                     substitute_proofs,
@@ -1336,7 +1322,7 @@ impl WalletApi for super::Wallet {
             let amount = proofs.total_amount()?;
             let mut token = BitcrTokenV5::new(
                 substitute_clowder_node_id,
-                self.unit(),
+                unit.clone(),
                 proofs
                     .into_iter()
                     .map(ecash::Proof::try_from)
@@ -1466,6 +1452,7 @@ impl WalletApi for super::Wallet {
         unit: CurrencyUnit,
         description: Option<String>,
     ) -> Result<(Uuid, String)> {
+        self.pockets.get(&unit)?;
         let payload = ContactPaymentRequestPayload::new(
             self.node_id(),
             amount,
@@ -1510,7 +1497,7 @@ impl WalletApi for super::Wallet {
                     if let Ok(deserialized_payload) =
                         borsh::from_slice::<ContactPaymentRequestPayload>(&deserialized_event.data)
                     {
-                        self.pockets.get(&deserialized_payload.unit)?;
+                        let slot = self.pockets.get(&deserialized_payload.unit)?;
                         if deserialized_payload.sender.network() != self.network() {
                             return Err(Error::InvalidNetwork(
                                 self.network(),
@@ -1518,6 +1505,7 @@ impl WalletApi for super::Wallet {
                             ));
                         }
                         self.prepare_pay_node_id(
+                            slot,
                             deserialized_payload.sender,
                             deserialized_payload.amount,
                             Some(deserialized_payload.id),
@@ -1630,8 +1618,8 @@ impl WalletApi for super::Wallet {
         let Some(node_id) = req.node_id else {
             return Err(Error::PaymentRequestInWrongState(payment_req_id));
         };
-        self.pockets.get(&req.unit)?;
-        self.prepare_pay_node_id(node_id, req.amount, Some(req.id), req.description)
+        let slot = self.pockets.get(&req.unit)?;
+        self.prepare_pay_node_id(slot, node_id, req.amount, Some(req.id), req.description)
             .await
     }
 
