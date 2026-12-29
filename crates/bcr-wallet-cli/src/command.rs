@@ -8,7 +8,10 @@ use bcr_wallet_core::types::{
     TransactionSort,
 };
 use serde_json::json;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 use time::macros::format_description;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -21,6 +24,7 @@ pub struct WalletOut {
     info: WalletInfo,
     unit: String,
     balance: WalletBalance,
+    balances: BTreeMap<String, WalletBalance>,
     transactions: Vec<Transaction>,
 }
 
@@ -83,18 +87,21 @@ pub async fn cmd_info(app_state: &AppState) -> Result<(String, Vec<WalletOut>)> 
             ));
             push_break(&mut res);
         }
-        res.push_str(&format!("Debit Balance: {} {}\n", balance.debit, unit));
-        res.push_str(&format!("Credit Balance: {} {}\n", balance.credit, unit));
-        res.push_str(&format!("Total Balance: {} {}\n", balance.total, unit));
+        for (unit, balance) in balances.by_unit() {
+            res.push_str(&format!("Debit Balance: {} {}\n", balance.debit, unit));
+            res.push_str(&format!("Credit Balance: {} {}\n", balance.credit, unit));
+            res.push_str(&format!("Total Balance: {} {}\n", balance.total, unit));
+        }
 
         if !dev_mode_detailed_balance.is_empty() {
             res.push_str("Dev Mode Detailed Balance:");
             push_break(&mut res);
             for entry in dev_mode_detailed_balance.iter() {
                 res.push_str(&format!(
-                    "\t\tId: {} \t Amount: {} \t Expiry: {}",
+                    "\t\tId: {} \t Amount: {} {} \t Expiry: {}",
                     entry.kid,
                     entry.amount,
+                    entry.unit,
                     if let Some(exp) = entry.final_expiry {
                         format_timestamp(exp)
                     } else {
@@ -134,6 +141,11 @@ pub async fn cmd_info(app_state: &AppState) -> Result<(String, Vec<WalletOut>)> 
             info,
             unit: unit.to_string(),
             balance,
+            balances: balances
+                .by_unit()
+                .iter()
+                .map(|(unit, balance)| (unit.to_string(), balance.clone()))
+                .collect(),
             transactions,
         });
     }
@@ -157,6 +169,7 @@ pub async fn cmd_add_wallet(
     app_state: &AppState,
     name: &str,
     settings: &WalletSettings,
+    default_unit: Option<cashu::CurrencyUnit>,
 ) -> Result<(String, serde_json::Value)> {
     let mut res = String::new();
     let wallet_ids = app_state.purse_wallets_ids().await?;
@@ -166,6 +179,7 @@ pub async fn cmd_add_wallet(
         nostr_relays: settings.nostr_relays.clone(),
         mnemonic: settings.mnemonic.clone(),
         default_mint_url: settings.mint_url.clone(),
+        default_unit,
     };
     let id = app_state.purse_add_wallet(cfg).await?;
     push_break(&mut res);
@@ -205,6 +219,7 @@ pub async fn cmd_restore_wallet(
     app_state: &AppState,
     name: &str,
     settings: &WalletSettings,
+    default_unit: Option<cashu::CurrencyUnit>,
 ) -> Result<(String, serde_json::Value)> {
     let mut res = String::new();
     let wallet_ids = app_state.purse_wallets_ids().await?;
@@ -214,6 +229,7 @@ pub async fn cmd_restore_wallet(
         nostr_relays: settings.nostr_relays.clone(),
         mnemonic: settings.mnemonic.clone(),
         default_mint_url: settings.mint_url.clone(),
+        default_unit,
     };
     let id = app_state.purse_restore_wallet(cfg).await?;
     push_break(&mut res);
@@ -458,7 +474,11 @@ pub async fn cmd_recover_stale(app_state: &AppState, name: &str, id: &str) -> Re
     let mut res = String::new();
     let recovered = app_state
         .wallet_recover_pending_stale_proofs(id.to_owned())
-        .await?;
+        .await?
+        .into_iter()
+        .map(|(unit, amount)| format!("{amount} {unit}"))
+        .collect::<Vec<_>>()
+        .join(", ");
 
     push_break(&mut res);
     push_break(&mut res);
