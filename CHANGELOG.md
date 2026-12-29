@@ -1,42 +1,42 @@
 # 0.9.19
 
-* Seed counter reservations are persisted: a refused swap or onchain mint quote gives its counters back, a retry of the same inputs reuses them and a reopened wallet releases those never sent (adds pocket DB tables `counter_reservations` and `released_counters`, no migration needed)
-* Wallet betas are stored and found by clowder node id instead of mint url, so the rabid, offline and substitute quorums count each beta once (breaking DB change)
-* Preparing a send, melt or payment no longer replaces an earlier prepared one: each is kept by its request id (up to 16 per kind, the oldest is dropped) until it is paid, so `wallet_pay` works for any prepared payment in any order
-* `wallet_mint` names the amount to pay in the mint quote and commits one blinded message per keyset denomination
-    * A larger payment confirmed in the same block is minted in full, the transaction from `wallet_check_pending_mints` carries the minted amount
+* Add multi-currency support, a wallet holds one pocket for each currency unit its mint's keysets offer
+    * `wallet_get_balance` returns `balances` with one `WalletUnitBalance` for each unit (breaking API change)
+    * `wallet_recover_pending_stale_proofs` returns `recovered` with one `WalletUnitAmount` for each unit (breaking API change)
+    * Rename `WalletErrorCode.NoDebitCurrencyInMint` to `DefaultUnitNotInMint` (breaking API change)
+    * Add `default_unit` to `CreateWalletRequest` for `wallet_add` and `wallet_restore`, the unit of calls that name none, sat if not given
+    * `wallet_get_currency_unit` returns the default unit
+    * Add optional `unit` to `wallet_prepare_pay_by_token`, `wallet_prepare_pay_to_contact`, `wallet_prepare_pay_to_node_id`, `wallet_request_payment_from_contact`, `wallet_request_payment_from_node_id` and `wallet_create_shareable_remote_payment_request`, fails with `InvalidCurrencyUnit` if the wallet does not hold it
+    * `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token in a unit the wallet does not hold
+    * `wallet_migrate_rabid` moves every unit the substitute offers and the others once it does, fails with `DefaultUnitNotInMint` if it lacks the default unit
+    * `wallet_dev_mode_get_detailed_balance` covers every unit, each entry carries its `unit`
+    * A unit the mint adds gets its pocket the next time the wallet is opened, one it drops is hidden and its e-cash kept
+    * E-cash of another mint is exchanged only once its currency unit is verified
+    * Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
+    * The payment and payment request methods of `AppState` take a `unit`, `wallet_reclaim_foreign_mint_proofs` returns the amount of each unit (breaking for Rust callers, the FFI is unchanged)
+    * CLI: add `--default-unit` to `add_wallet` and `restore_wallet`, `info` lists the balance of each unit
+* `wallet_mint` mints the amount paid instead of only the exact amount
+    * A larger payment confirmed in the same block is minted in full, a smaller one once the quote expires
+    * `WalletMintRequest.amount` is optional, without it the first confirmed balance at or above the mint's minimum is minted and `WalletMintSummaryResponse.amount` is that minimum
+    * The transaction carries the minted amount, without a swap fee when less than the quote's amount was paid
     * Mints that ignore the named amount get the exact split as before
-    * Fails when the quote id of such a mint does not commit to the wallet's quote key, which is what binds a later `wallet_reclaim_mint` to this wallet
-* `WalletMintRequest.amount` is optional, without it the quote is minted for the first confirmed balance at or above the mint's minimum
-    * `WalletMintSummaryResponse.amount` is then that minimum, what arrives later is settled with `wallet_reclaim_mint`
-* A quote that is paid less than its amount is minted for what arrived once it expires
-* Add endpoint `wallet_reclaim_mint` with `WalletMintQuoteRequest` as input, which mints what a settled quote's address received and was not credited for, less the mint's fee
+    * Fails when the quote id does not commit to the wallet's quote key
+* Add endpoint `wallet_reclaim_mint` with `WalletMintQuoteRequest` as input, which mints what a settled quote's address received and was not credited for, minus the mint's fee
     * Returns a `WalletReclaimMintResponse` with the created transaction, fails when nothing is left to reclaim
-    * The mint quote record is kept after minting so its address can be reclaimed later
-    * The key that signs a reclaim is stored only in the database, a wallet restored from its seed cannot reclaim later deposits
-    * A reclaim whose answer was lost is finished by the next `wallet_reclaim_mint` of the quote (adds DB table `mint_reclaims`, no migration needed)
-* Restoring from a seed scans further past unused counters of the keyset onchain mints use, so funds behind unpaid mint quotes are found
-* The transaction of an onchain mint carries the minted amount and no swap fee when less than the quote's amount was paid
+    * A reclaim whose answer was lost is finished by the next call (DB change, no migration needed: adds the `mint_reclaims` table)
+    * A wallet restored from its seed cannot reclaim, the quote key is stored only in the database
 * Add endpoints `wallet_mint_quotes`, `wallet_mint_quote_status` and `wallet_mint_config`
     * `wallet_mint_quotes` lists the stored mint quotes, `minted` is set once the wallet holds their e-cash
-    * `wallet_mint_quote_status` takes a `WalletMintQuoteRequest` and returns the quote's state at the mint, its deposits with txid, amount and confirmations, and what `wallet_reclaim_mint` would settle before the fee
-    * `wallet_mint_config` returns the minimum amount, the quote expiry, the required confirmations and the reclaim fee
-* An onchain melt pays the mint's credit exchange fee on its credit inputs (`credit_exchange_fee_ppk` of the melt config), shown in `fees.melt`, and checks it in the signed quote; it spends debit before credit
-* The payment and payment request methods of `AppState` take the `unit` to use, `None` for the default one (breaking for Rust callers, the FFI is unchanged)
-    * `wallet_reclaim_foreign_mint_proofs` returns the reclaimed amount of each unit
-* `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token in a unit the wallet does not hold
-* E-cash of another mint is exchanged only once its currency unit is verified, that of an inactive keyset at the mint that issued it
-* A wallet holds one pocket for each currency unit its mint's keysets offer, a mint with several units is no longer rejected
-    * A unit the mint adds gets its pocket the next time the wallet is opened, one the mint drops is hidden and its e-cash kept
-    * `wallet_migrate_rabid` moves every unit the substitute offers, the others stay behind until it does, and fails with `DefaultUnitNotInMint` if it lacks the default unit
-* `CreateWalletRequest.default_unit` for `wallet_add` and `wallet_restore` is the unit of calls that name none, sat if not given
-    * CLI: `--default-unit` for `add_wallet` and `restore_wallet`, `info` lists the balance of each unit
-* Optional `unit` for `wallet_prepare_pay_by_token`, `wallet_prepare_pay_to_contact`, `wallet_prepare_pay_to_node_id`, `wallet_request_payment_from_contact`, `wallet_request_payment_from_node_id` and `wallet_create_shareable_remote_payment_request`, fails with `InvalidCurrencyUnit` if the wallet does not hold it
-* `wallet_get_balance` returns `balances` with one `WalletUnitBalance` for each unit (breaking), `wallet_get_currency_unit` names the default one
-* `wallet_recover_pending_stale_proofs` covers every unit and returns `recovered` with one `WalletUnitAmount` for each (breaking)
-* `wallet_dev_mode_get_detailed_balance` covers every unit, each entry carries its `unit`
-* Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
-* Rename `WalletErrorCode.NoDebitCurrencyInMint` to `DefaultUnitNotInMint` (breaking)
+    * `wallet_mint_quote_status` takes a `WalletMintQuoteRequest` and returns the quote's state, its deposits with txid, amount and confirmations, and the reclaimable amount before the fee
+    * `wallet_mint_config` returns the minimum amount, quote expiry, required confirmations and reclaim fee
+* An onchain melt spends debit before credit and pays the mint's credit exchange fee on its credit inputs, shown in `fees.melt`
+* Preparing a send, melt or payment no longer replaces an earlier one, `wallet_pay` works for the last 16 of each kind in any order
+* A retried payment or a repeated mint or melt protest no longer records a duplicate transaction
+    * A payment that finishes after its protest was recorded adds its fees, amount and memo to that transaction
+    * `WalletEventKind::PaymentSent` and `PaymentReceived` are emitted once for each transaction
+* A swap or onchain mint quote that is refused or never sent gives back its seed counters, a retry reuses them (DB change, no migration needed: adds the pocket DB `counter_reservations` and `released_counters` tables)
+* `wallet_restore` scans further past unused counters, so it finds funds behind unpaid mint quotes
+* Store wallet betas by clowder node id instead of mint url, so the rabid, offline and substitute quorums count each beta once (breaking DB change)
 
 # 0.9.18
 
