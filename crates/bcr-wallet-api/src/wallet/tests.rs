@@ -9411,32 +9411,42 @@ async fn receive_token_rejects_a_unit_without_a_pocket() {
 
 #[tokio::test]
 async fn foreign_proofs_of_another_unit_are_refused_before_the_exchange() {
-    let (info, proof) = eur_keyset_and_proof(8);
-    let wlt = wallet(wallet_ctx()).await;
+    use bcr_wallet_core::util::to_keyset;
+    let (info, keyset) = test_keyset(CurrencyUnit::Eur, [7; 32], None);
+    let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8)]);
+    let active = HashMap::from([(info.id, info)]);
+    let inactive = HashMap::new();
+    for active_infos in [active, inactive] {
+        let mut alpha = MockClowderMintConnector::new();
+        let served = to_keyset(&keyset, None);
+        alpha
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(served.clone()));
+        let alpha: Arc<dyn ClowderMintConnector> = Arc::new(alpha);
+        let wlt = wallet(wallet_ctx()).await;
+        wlt.write().await.client_factory = Arc::new(move |_| alpha.clone());
 
-    let res = wlt
-        .read()
-        .await
-        ._receive_proofs(
-            &HashMap::new(),
-            vec![proof],
-            CurrencyUnit::Sat,
-            url::Url::from_str("https://alpha.test").unwrap(),
-            Some((
-                ConnectedMintsResponse { mints: vec![] },
-                HashMap::from([(info.id, info)]),
-            )),
-            123,
-            None,
-            PaymentType::Token,
-            TransactionStatus::Settled,
-            None,
-            None,
-            None,
-        )
-        .await;
+        let res = wlt
+            .read()
+            .await
+            ._receive_proofs(
+                &HashMap::new(),
+                proofs.clone(),
+                CurrencyUnit::Sat,
+                url::Url::from_str("https://alpha.test").unwrap(),
+                Some((ConnectedMintsResponse { mints: vec![] }, active_infos)),
+                123,
+                None,
+                PaymentType::Token,
+                TransactionStatus::Settled,
+                None,
+                None,
+                None,
+            )
+            .await;
 
-    assert!(matches!(res, Err(Error::InvalidCurrencyUnit(u)) if u == "eur"));
+        assert!(matches!(res, Err(Error::InvalidCurrencyUnit(u)) if u == "eur"));
+    }
 }
 
 #[tokio::test]
