@@ -22,6 +22,8 @@
     * `wallet_mint_quote_status` takes a `WalletMintQuoteRequest` and returns the quote's state at the mint, its deposits with txid, amount and confirmations, and what `wallet_reclaim_mint` would settle before the fee
     * `wallet_mint_config` returns the minimum amount, the quote expiry, the required confirmations and the reclaim fee
 * An onchain melt pays the mint's credit exchange fee on its credit inputs (`credit_exchange_fee_ppk` of the melt config), shown in `fees.melt`, and checks it in the signed quote; it spends debit before credit
+* The payment and payment request methods of `AppState` take the `unit` to use, `None` for the default one (breaking for Rust callers, the FFI is unchanged)
+    * `wallet_reclaim_foreign_mint_proofs` returns the reclaimed amount of each unit
 * `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token in a unit the wallet does not hold
 * E-cash of another mint is exchanged only once its currency unit is verified, that of an inactive keyset at the mint that issued it
 
