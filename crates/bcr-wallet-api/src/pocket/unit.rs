@@ -1718,8 +1718,8 @@ impl UnitPocketApi for Pocket {
                 let (counters, premint) = self
                     .premint_denominations(keysets_info, client.as_ref())
                     .await?;
-                self.mdb.store_reclaim(qid, premint.clone()).await?;
                 counters.mark_sent().await?;
+                self.mdb.store_reclaim(qid, premint.clone()).await?;
                 (counters, premint)
             }
         };
@@ -4262,11 +4262,16 @@ mod tests {
             .times(1)
             .returning(|_, _| Ok(0));
         mdb.expect_load_reclaim().returning(|_| Ok(None));
-        mdb.expect_store_reclaim().times(1).returning(|_, _| Ok(()));
-        mdb.expect_delete_reclaim().times(1).returning(|_| Ok(()));
+        let mut seq = mockall::Sequence::new();
         pdb.expect_mark_reservations_sent()
             .times(1)
+            .in_sequence(&mut seq)
             .returning(|_| Ok(()));
+        mdb.expect_store_reclaim()
+            .times(1)
+            .in_sequence(&mut seq)
+            .returning(|_, _| Ok(()));
+        mdb.expect_delete_reclaim().times(1).returning(|_| Ok(()));
         pdb.expect_clear_reservations()
             .times(1)
             .returning(|_| Ok(()));
