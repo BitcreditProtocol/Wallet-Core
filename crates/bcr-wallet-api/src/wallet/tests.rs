@@ -1076,7 +1076,7 @@ async fn test_pay_token_stores_tx_and_returns_token() {
     ctx.tx_repo
         .expect_store_tx()
         .times(1)
-        .returning(|_tx| Ok(Uuid::new_v4()));
+        .returning(|_tx| Ok((Uuid::new_v4(), true)));
 
     let wlt = wallet(ctx).await;
     wlt.read().await.current_payments.insert(
@@ -1179,7 +1179,7 @@ async fn test_pay_onchain() {
         assert_eq!(tx.quote_id, Some(quote_id));
         assert_eq!(tx.payment_type, PaymentType::OnChain);
         assert_eq!(tx.status, TransactionStatus::Settled);
-        Ok(tx_id)
+        Ok((tx_id, true))
     });
 
     let wlt = wallet(ctx).await;
@@ -1232,7 +1232,7 @@ async fn prepared_payments_pay_in_reverse_order() {
     ctx.tx_repo
         .expect_store_tx()
         .times(2)
-        .returning(|_tx| Ok(Uuid::new_v4()));
+        .returning(|_tx| Ok((Uuid::new_v4(), true)));
 
     let wlt = wallet(ctx).await;
     for (pid, ptype) in [
@@ -1350,7 +1350,7 @@ async fn protest_resolved_melt_stores_txid() {
         assert_eq!(tx.fees.melt, Amount::from(7u64));
         assert_eq!(tx.quote_id, Some(quote_id));
         assert_eq!(tx.status, TransactionStatus::Settled);
-        Ok(tx.id)
+        Ok((tx.id, true))
     });
 
     let wlt = wallet(ctx).await;
@@ -1471,7 +1471,7 @@ async fn test_pay_contact() {
         assert_eq!(tx.status, TransactionStatus::Pending);
         assert_eq!(tx.contact_node_id, Some(expected_node_id.clone()));
         assert!(tx.nostr_event_id.is_some());
-        Ok(tx_id)
+        Ok((tx_id, true))
     });
 
     let wlt = wallet(ctx).await;
@@ -1675,7 +1675,7 @@ async fn test_reclaim_tx_creates_second_linked_tx() {
     ctx.tx_repo
         .expect_store_tx()
         .times(1)
-        .returning(move |_| Ok(Uuid::new_v4()));
+        .returning(move |_| Ok((Uuid::new_v4(), true)));
 
     ctx.pocket
         .expect_reclaim_proofs()
@@ -1731,7 +1731,7 @@ async fn reclaim_tx_uses_transaction_unit() {
         assert_eq!(tx.fees.swap, Amount::from(3));
         assert_eq!(tx.status, TransactionStatus::Canceled);
 
-        Ok(tx.id)
+        Ok((tx.id, true))
     });
     ctx.tx_repo
         .expect_update_status()
@@ -1923,17 +1923,20 @@ async fn retried_send_of_the_same_proofs_keeps_its_transaction_id() {
         .expect_store_tx()
         .withf(move |tx| tx.id == id)
         .times(2)
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
 
     let wlt = wallet(ctx).await;
     for _ in 0..2 {
-        *wlt.read().await.current_payment.lock().await = Some(PayReference {
-            request_id: pid,
-            unit: CurrencyUnit::Sat,
-            fees: TransactionFees::default(),
-            ptype: WalletPaymentType::Token,
-            memo: None,
-        });
+        wlt.read().await.current_payments.insert(
+            pid,
+            PayReference {
+                request_id: pid,
+                unit: CurrencyUnit::Sat,
+                fees: TransactionFees::default(),
+                ptype: WalletPaymentType::Token,
+                memo: None,
+            },
+        );
         let (tx_id, _token) = wlt.read().await.pay(pid, 123).await.unwrap();
         assert_eq!(tx_id, id);
     }
@@ -3039,7 +3042,7 @@ async fn test_receive_proofs_stores_incoming_tx_for_wallet_mint() {
         assert_eq!(tx.unit, CurrencyUnit::Sat);
         assert_eq!(tx.tstamp, 123);
         assert_eq!(tx.memo, Some("memo".to_string()));
-        Ok(tx_id)
+        Ok((tx_id, true))
     });
 
     let wlt = wallet(ctx).await;
@@ -3200,7 +3203,7 @@ async fn test_start_nostr_event_listener_contact_payment() {
             assert_eq!(tx.payment_request_id, Some(req_id));
             assert_eq!(tx.contact_node_id, Some(sender_for_tx));
             processed_tx.send(()).expect("test receiver still alive");
-            Ok(tx_id_for_store)
+            Ok((tx_id_for_store, true))
         });
 
     let req = payment_request_with(
@@ -3296,7 +3299,7 @@ async fn listener_pays_request(
     });
     ctx.tx_repo
         .expect_store_tx()
-        .returning(|_| Ok(Uuid::new_v4()));
+        .returning(|_| Ok((Uuid::new_v4(), true)));
     ctx.payment_request_repo
         .expect_get_payment_request()
         .return_once(move |_| {
@@ -4041,7 +4044,7 @@ async fn test_receive_token_v4_same_mint_success() {
             assert_eq!(tx.memo, Some("token memo".to_string()));
             assert_eq!(tx.payment_type, PaymentType::Token);
             assert_eq!(tx.status, TransactionStatus::Settled);
-            Ok(tx_id)
+            Ok((tx_id, true))
         });
 
     let token = Token::new_bitcr(
@@ -4105,7 +4108,7 @@ async fn test_receive_token_v5_same_mint_success() {
             assert_eq!(tx.memo, Some("token memo".to_string()));
             assert_eq!(tx.payment_type, PaymentType::Token);
             assert_eq!(tx.status, TransactionStatus::Settled);
-            Ok(tx_id)
+            Ok((tx_id, true))
         });
 
     let token = Token::BitcrV5(
@@ -4600,7 +4603,7 @@ async fn test_pay_shared_payment_request() {
         assert_eq!(tx.contact_node_id, Some(expected_receiver_node_id.clone()));
         assert_eq!(tx.payment_request_id, Some(req_id));
         assert_eq!(tx.nostr_event_id, Some(EventId::from_byte_array([0u8; 32])));
-        Ok(tx_id)
+        Ok((tx_id, true))
     });
 
     ctx.payment_request_repo
@@ -4691,7 +4694,7 @@ async fn test_pay_payment_request_marks_local_request_paid() {
         assert_eq!(tx.contact_node_id, Some(expected_receiver_node_id.clone()));
         assert_eq!(tx.payment_request_id, Some(req_id));
         assert_eq!(tx.nostr_event_id, Some(EventId::from_byte_array([0u8; 32])));
-        Ok(tx_id)
+        Ok((tx_id, true))
     });
 
     ctx.payment_request_repo
@@ -4847,7 +4850,7 @@ async fn test_pay_to_node_id() {
         assert_eq!(tx.contact_node_id, Some(expected_receiver.clone()));
         assert!(tx.payment_request_id.is_none());
         assert_eq!(tx.nostr_event_id, Some(EventId::from_byte_array([0u8; 32])));
-        Ok(tx_id)
+        Ok((tx_id, true))
     });
 
     let wlt = wallet(ctx).await;
@@ -4961,7 +4964,7 @@ async fn test_reclaim_foreign_mint_proofs_success() {
             assert_eq!(tx.payment_type, PaymentType::Token);
             assert_eq!(tx.status, TransactionStatus::Settled,);
 
-            Ok(tx_id)
+            Ok((tx_id, true))
         });
 
     let wlt = wallet(ctx).await;
@@ -5084,7 +5087,7 @@ async fn reclaim_foreign_mint_proofs_drops_spent() {
             assert_eq!(tx.direction, TransactionDirection::Incoming);
             assert_eq!(tx.amount, Amount::from(20));
             assert_eq!(tx.status, TransactionStatus::Settled);
-            Ok(tx_id)
+            Ok((tx_id, true))
         });
 
     let wlt = wallet(ctx).await;
@@ -5152,7 +5155,7 @@ async fn reclaim_rejecting(rejected: &'static [u64]) -> (Amount, Vec<Vec<cashu::
         .returning(move |_, ys| recorded.lock().unwrap().push(ys));
     ctx.tx_repo
         .expect_store_tx()
-        .returning(|_| Ok(Uuid::new_v4()));
+        .returning(|_| Ok((Uuid::new_v4(), true)));
 
     let wlt = wallet(ctx).await;
     let reclaimed = wlt
@@ -5316,7 +5319,7 @@ async fn assert_offline_token_payment(unit: CurrencyUnit) {
             assert!(tx.btc_tx_id.is_none());
             assert!(tx.contact_node_id.is_none());
 
-            Ok(tx_id)
+            Ok((tx_id, true))
         });
 
     let mut substitute_client = MockClowderMintConnector::new();
@@ -6605,7 +6608,9 @@ async fn receive_through_online_exchange(store_succeeds: bool) -> Result<Uuid> {
     ctx.client
         .expect_get_mint_keysets()
         .returning(|| Ok(vec![]));
-    ctx.tx_repo.expect_store_tx().returning(|tx| Ok(tx.id));
+    ctx.tx_repo
+        .expect_store_tx()
+        .returning(|tx| Ok((tx.id, true)));
 
     let mut seq = mockall::Sequence::new();
     let keyset_for_lock = keyset.clone();
@@ -6805,7 +6810,10 @@ async fn reclaim_tx_reclaims_a_held_payment_at_the_substitute() {
     let tx_id = tx.id;
     let mut tx_repo = MockTransactionRepository::new();
     tx_repo.expect_load_tx().returning(only_stored(tx));
-    tx_repo.expect_store_tx().times(1).returning(|tx| Ok(tx.id));
+    tx_repo
+        .expect_store_tx()
+        .times(1)
+        .returning(|tx| Ok((tx.id, true)));
     tx_repo
         .expect_update_status()
         .times(1)
@@ -7259,7 +7267,7 @@ async fn pending_commitments_are_processed_per_pocket() {
         .expect_store_tx()
         .times(1)
         .withf(|tx| tx.unit == CurrencyUnit::Eur)
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
     let mut sat = MockUnitPocket::new();
     sat.expect_check_pending_commitments()
         .times(1)
@@ -7342,7 +7350,7 @@ async fn protest_swap_routes_to_owning_pocket() {
                 && tx.payment_type == PaymentType::Swap
                 && tx.status == TransactionStatus::Settled
         })
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
     let mut sat = MockUnitPocket::new();
     sat.expect_has_commitment().returning(|_| Ok(false));
     let mut eur = MockUnitPocket::new();
@@ -7590,7 +7598,7 @@ impl SwapFixture {
         ctx.tx_repo.expect_store_tx().returning(move |tx| {
             let id = tx.id;
             stored_txs.lock().unwrap().push(tx);
-            Ok(id)
+            Ok((id, true))
         });
         ctx.tx_repo.expect_list_txs().returning(|| Ok(vec![]));
         ctx.tx_repo.expect_load_tx().returning(|id| {
@@ -8113,7 +8121,7 @@ async fn events_receive_emits_payment_received_and_balance_updated() {
     ctx.tx_repo
         .expect_store_tx()
         .times(1)
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
     let mut rx = ctx.events.subscribe();
     let wlt = wallet(ctx).await;
 
@@ -8123,6 +8131,22 @@ async fn events_receive_emits_payment_received_and_balance_updated() {
         drain_events(&mut rx),
         vec![PaymentReceived(tx_id), BalanceUpdated]
     );
+}
+
+#[tokio::test]
+async fn events_known_transaction_emits_no_second_payment() {
+    use crate::WalletEventKind::*;
+    let mut ctx = events_receive_ctx();
+    ctx.tx_repo
+        .expect_store_tx()
+        .times(1)
+        .returning(|tx| Ok((tx.id, false)));
+    let mut rx = ctx.events.subscribe();
+    let wlt = wallet(ctx).await;
+
+    events_receive(&wlt).await.unwrap();
+
+    assert_eq!(drain_events(&mut rx), vec![BalanceUpdated]);
 }
 
 #[tokio::test]
@@ -8178,7 +8202,9 @@ async fn events_reclaim_of_a_settled_original_still_emits_balance() {
     ctx.tx_repo
         .expect_load_tx()
         .returning(move |_| Ok(tx.clone()));
-    ctx.tx_repo.expect_store_tx().returning(|t| Ok(t.id));
+    ctx.tx_repo
+        .expect_store_tx()
+        .returning(|t| Ok((t.id, true)));
     ctx.pocket
         .expect_reclaim_proofs()
         .returning(|_, _, _, _| Ok(Amount::from(7)));
@@ -9116,7 +9142,7 @@ async fn retried_token_receive_keeps_its_transaction_id() {
         .expect_store_tx()
         .times(1)
         .in_sequence(&mut seq)
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
     let (_info, _keyset, proofs) = test_keyset_and_proofs(&[Amount::from(8)]);
     let wlt = wallet(ctx).await;
     let receive = || async {
@@ -9180,7 +9206,7 @@ async fn receive_keeps_its_swap_commitment_until_the_transaction_is_stored() {
         .expect_store_tx()
         .times(1)
         .in_sequence(&mut seq)
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
     ctx.pocket
         .expect_delete_swap_commitment()
         .with(mockall::predicate::eq(commitment))
@@ -9239,7 +9265,7 @@ async fn recovered_receive_stores_its_transaction_before_its_commitment_is_delet
         .withf(move |stored| stored.id == id)
         .times(1)
         .in_sequence(&mut seq)
-        .returning(|tx| Ok(tx.id));
+        .returning(|tx| Ok((tx.id, true)));
     ctx.pocket
         .expect_delete_swap_commitment()
         .with(mockall::predicate::eq(commitment))
@@ -9506,7 +9532,7 @@ async fn eur_default_wallet_mints_and_melts_onchain_in_its_sat_pocket() {
         .return_const(url::Url::from_str("https://mint.example").unwrap());
     ctx.tx_repo.expect_store_tx().times(1).returning(|tx| {
         assert_eq!(tx.unit, CurrencyUnit::Sat);
-        Ok(tx.id)
+        Ok((tx.id, true))
     });
     let mut sat = MockUnitPocket::new();
     sat.expect_prepare_onchain_melt()
@@ -9575,7 +9601,7 @@ async fn eur_token_payment_uses_the_eur_pocket() {
         .return_const(url::Url::from_str("https://mint.example").unwrap());
     ctx.tx_repo.expect_store_tx().times(1).returning(|tx| {
         assert_eq!(tx.unit, CurrencyUnit::Eur);
-        Ok(tx.id)
+        Ok((tx.id, true))
     });
     let mut eur = MockUnitPocket::new();
     expect_eur_prepare(&mut eur);
@@ -9635,7 +9661,7 @@ async fn eur_token_is_received_into_the_eur_pocket() {
     ctx.client.expect_mint_url().return_const(mint_url.clone());
     ctx.tx_repo.expect_store_tx().times(1).returning(|tx| {
         assert_eq!(tx.unit, CurrencyUnit::Eur);
-        Ok(tx.id)
+        Ok((tx.id, true))
     });
     let mut eur = MockUnitPocket::new();
     eur.expect_receive_proofs()
@@ -9771,7 +9797,9 @@ async fn foreign_mint_proofs_are_reclaimed_by_their_own_pocket() {
             })
             .collect())
     });
-    ctx.tx_repo.expect_store_tx().returning(|tx| Ok(tx.id));
+    ctx.tx_repo
+        .expect_store_tx()
+        .returning(|tx| Ok((tx.id, true)));
     let mut eur = MockUnitPocket::new();
     eur.expect_fetch_foreign_mint_proofs().return_once(move || {
         Ok(vec![ForeignMintProof {

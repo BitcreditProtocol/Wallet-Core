@@ -186,7 +186,7 @@ pub trait PurseRepository: SendSync {
 #[cfg_attr(any(test, feature = "test-utils"), mockall::automock)]
 #[async_trait]
 pub trait TransactionRepository: SendSync {
-    async fn store_tx(&self, tx: Transaction) -> Result<Uuid>;
+    async fn store_tx(&self, tx: Transaction) -> Result<(Uuid, bool)>;
     async fn load_tx(&self, tx_id: Uuid) -> Result<Transaction>;
     async fn list_tx_ids(&self) -> Result<Vec<Uuid>>;
     async fn list_txs(&self) -> Result<Vec<Transaction>>;

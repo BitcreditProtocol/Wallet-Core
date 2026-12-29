@@ -273,8 +273,10 @@ impl Wallet {
             TransactionDirection::Incoming => WalletEventKind::PaymentReceived,
             TransactionDirection::Outgoing => WalletEventKind::PaymentSent,
         };
-        let tx_id = self.tx_repo.store_tx(tx).await?;
-        self.emit(kind(tx_id));
+        let (tx_id, is_new) = self.tx_repo.store_tx(tx).await?;
+        if is_new {
+            self.emit(kind(tx_id));
+        }
         self.emit(WalletEventKind::BalanceUpdated);
         Ok(tx_id)
     }

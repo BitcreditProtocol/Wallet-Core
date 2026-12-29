@@ -404,12 +404,12 @@ impl TransactionDB {
         tx_table: TableDefinition<'static, &'static [u8], Vec<u8>>,
         index_table: TableDefinition<'static, &'static [u8], ()>,
         tx: Transaction,
-    ) -> Result<Uuid> {
+    ) -> Result<(Uuid, bool)> {
         let id = tx.id;
         let tstamp = tx.tstamp;
         let write_txn = db.begin_write()?;
 
-        {
+        let is_new = {
             let mut table = write_txn.open_table(tx_table)?;
             let mut index = write_txn.open_table(index_table)?;
             let stored = table
@@ -432,10 +432,11 @@ impl TransactionDB {
             if is_new {
                 index.insert(Self::transaction_index_key(tstamp, &id).as_slice(), ())?;
             }
-        }
+            is_new
+        };
 
         write_txn.commit()?;
-        Ok(id)
+        Ok((id, is_new))
     }
 
     fn load_tx_sync(
@@ -723,7 +724,7 @@ impl TransactionDB {
 
 #[async_trait]
 impl TransactionRepository for TransactionDB {
-    async fn store_tx(&self, tx: Transaction) -> Result<Uuid> {
+    async fn store_tx(&self, tx: Transaction) -> Result<(Uuid, bool)> {
         let db_clone = self.db.clone();
         let table = self.transaction_table;
         let index = self.transaction_index_table;
@@ -907,7 +908,7 @@ pub(super) mod tests {
         let repo = get_db(&wallet_id());
 
         let tx = test_tx();
-        let tx_id = repo.store_tx(tx.clone()).await.expect("store_tx works");
+        let (tx_id, _) = repo.store_tx(tx.clone()).await.expect("store_tx works");
 
         let loaded = repo.load_tx(tx_id).await.expect("load_tx works");
 
@@ -942,12 +943,14 @@ pub(super) mod tests {
 
         let mut tx = test_tx();
         tx.status = TransactionStatus::Settled;
-        repo.store_tx(tx.clone()).await.unwrap();
+        let (_, is_new) = repo.store_tx(tx.clone()).await.unwrap();
+        assert!(is_new);
 
         let mut retry = tx.clone();
         retry.status = TransactionStatus::Pending;
         retry.memo = Some("other".to_string());
-        let id = repo.store_tx(retry).await.unwrap();
+        let (id, is_new) = repo.store_tx(retry).await.unwrap();
+        assert!(!is_new);
 
         assert_eq!(id, tx.id);
         let loaded = repo.load_tx(id).await.unwrap();
@@ -966,8 +969,8 @@ pub(super) mod tests {
         let mut tx2 = test_tx();
         tx2.ys = vec![cashu::PublicKey::from(test_other_pub_key())];
 
-        let id1 = repo.store_tx(tx1.clone()).await.unwrap();
-        let id2 = repo.store_tx(tx2.clone()).await.unwrap();
+        let (id1, _) = repo.store_tx(tx1.clone()).await.unwrap();
+        let (id2, _) = repo.store_tx(tx2.clone()).await.unwrap();
 
         let mut ids = repo.list_tx_ids().await.unwrap();
         ids.sort_by_key(|a| a.to_string());
@@ -1000,7 +1003,7 @@ pub(super) mod tests {
         let repo = get_db(&wallet_id());
 
         let tx = test_tx();
-        let tx_id = repo.store_tx(tx).await.unwrap();
+        let (tx_id, _) = repo.store_tx(tx).await.unwrap();
 
         // no value for memo before - returns set value
         let old = repo
@@ -1039,7 +1042,7 @@ pub(super) mod tests {
         let repo = get_db(&wallet_id());
 
         let tx = test_tx();
-        let tx_id = repo.store_tx(tx).await.unwrap();
+        let (tx_id, _) = repo.store_tx(tx).await.unwrap();
 
         // no value for key before - returns None
         let old = repo

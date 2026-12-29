@@ -39,6 +39,7 @@
 * Rename `WalletErrorCode.NoDebitCurrencyInMint` to `DefaultUnitNotInMint` (breaking)
 * Send and melt protest transaction ids derive from the proofs' ys, a resolved mint protest uses its quote id and `store_tx` keeps an existing transaction, so a retry no longer records a duplicate
     * A payment that finishes after its protest was recorded adds its fees, amount and memo to that transaction
+    * `WalletEventKind::PaymentSent` and `PaymentReceived` are emitted once for each transaction
 
 # 0.9.18
 
