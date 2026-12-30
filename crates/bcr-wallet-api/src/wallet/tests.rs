@@ -5930,6 +5930,7 @@ struct MigrationCtx {
     lost: Arc<std::sync::Mutex<HashMap<cashu::PublicKey, bcr_common::client::mint::Error>>>,
     lock_secs: u64,
     lazy_units: Vec<CurrencyUnit>,
+    unanswered: Vec<cashu::PublicKey>,
 }
 
 impl MigrationCtx {
@@ -5980,6 +5981,7 @@ impl MigrationCtx {
             lost: Arc::new(std::sync::Mutex::new(HashMap::new())),
             lock_secs: 3600,
             lazy_units: vec![],
+            unanswered: vec![],
         }
     }
 
@@ -6017,6 +6019,20 @@ impl MigrationCtx {
 
     fn y(&self, i: usize) -> cashu::PublicKey {
         self.alpha_proofs[i].y().unwrap()
+    }
+
+    async fn journal(&self, state: MigrationJournalState, evidence_digest: [u8; 32]) {
+        let header = MigrationJournalHeader {
+            substitute_url: self.substitute_url.clone(),
+            substitute_clowder_id: test_other_pub_key(),
+            alpha_id: test_pub_key(),
+            evidence_digest,
+        };
+        for (pdb, y) in [(&self.pdb, self.y(0)), (&self.eur().pdb, self.eur().y)] {
+            let entry = (y, cashu::SecretKey::generate());
+            pdb.put(header.clone(), vec![entry]).await.unwrap();
+            pdb.update(vec![y], state.clone()).await.unwrap();
+        }
     }
 
     fn take_sent(&self) -> Vec<SentExchange> {
@@ -6084,12 +6100,16 @@ impl MigrationCtx {
             HashMap::<cashu::PublicKey, ([u8; 32], Vec<cashu::Proof>)>::new(),
         );
         let lock_secs = self.lock_secs;
+        let unanswered = self.unanswered.clone();
         let created = Arc::new(std::sync::Mutex::new(HashSet::<ecash::Id>::new()));
         let creates = created.clone();
         substitute.expect_post_offline_exchange().returning(
             move |fingerprints, hashes, wallet_pk, signature, issuer| {
                 let y: cashu::PublicKey = fingerprints[0].y.into();
                 let hash = hashes[0];
+                if unanswered.contains(&y) {
+                    return Err(unreachable_mint());
+                }
                 let verifies = |digest: &[u8; 32]| {
                     let exchange = bcr_common::wire::exchange::exchange_digest(
                         &test_pub_key(),
@@ -7016,6 +7036,34 @@ async fn migrate_leaves_a_unit_behind_until_the_substitute_takes_it() {
 }
 
 #[tokio::test]
+async fn migrate_refreshes_the_evidence_while_a_unit_not_offered_is_unanswered() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    t.beta_infos.push(eur_info);
+    t.lazy_units = vec![CurrencyUnit::Eur];
+    t.unanswered = vec![t.eur().y];
+    t.journal(MigrationJournalState::Pending, [9u8; 32]).await;
+    let wlt = t.wallet(vec![], 0, false).await;
+    t.migrated(&wlt).await;
+    assert_eq!(t.received(), Amount::from(8));
+    assert_eq!(t.eur().state().await, MigrationJournalState::Held);
+}
+
+#[tokio::test]
+async fn held_proofs_of_a_unit_are_recovered_while_another_unit_fails() {
+    let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
+    t.beta_infos.push(eur_info);
+    t.journal(MigrationJournalState::Held, [7u8; 32]).await;
+    let wlt = t.wallet(vec![], usize::MAX, false).await;
+    {
+        let mut w = wlt.write().await;
+        w.tx_repo = no_open_txs();
+        w.client = Arc::new(t.substitute(vec![], false));
+    }
+    assert!(wlt.read().await.recover_held().await.is_err());
+    assert_eq!(t.eur().received(), Amount::from(16));
+}
+
+#[tokio::test]
 async fn migrate_moves_the_default_unit_the_substitute_does_not_offer_yet() {
     let (mut t, eur_info) = MigrationCtx::sat_and_eur().await;
     t.beta_infos.push(eur_info);
@@ -7112,8 +7160,12 @@ async fn a_unit_the_mint_does_not_list_leaves_the_other_balances_readable() {
     let mut sat = MockUnitPocket::new();
     sat.expect_balance()
         .returning(|_| Ok(crate::pocket::PocketBalance::default()));
+    sat.expect_dev_mode_detailed_balance()
+        .returning(|_| Ok(HashMap::new()));
     let mut eur = MockUnitPocket::new();
     eur.expect_balance()
+        .returning(move |_| Err(Error::UnknownKeysetId(info.id)));
+    eur.expect_dev_mode_detailed_balance()
         .returning(move |_| Err(Error::UnknownKeysetId(info.id)));
     let mut ctx = wallet_ctx();
     ctx.pocket = sat;
@@ -7128,10 +7180,50 @@ async fn a_unit_the_mint_does_not_list_leaves_the_other_balances_readable() {
     slot.journal = Arc::new(journal);
     wlt.write().await.pockets.insert(CurrencyUnit::Eur, slot);
 
-    let balances = wlt.read().await.balance().await.unwrap();
+    let wlt = wlt.read().await;
+    let balances = wlt.balance().await.unwrap();
 
     assert_eq!(balances.default_balance().total, Amount::ZERO);
     assert!(!balances.by_unit().contains_key(&CurrencyUnit::Eur));
+    assert!(wlt.dev_mode_detailed_balance().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_unit_the_mint_added_stays_in_the_balance_while_the_mint_is_unreachable() {
+    let (info, _) = test_keyset(CurrencyUnit::Eur, [7; 32], None);
+    let kid = info.id;
+    let mut ctx = wallet_ctx();
+    let mut fetched = Some(vec![info]);
+    ctx.client
+        .expect_get_mint_keysets()
+        .returning(move || fetched.take().ok_or_else(unreachable_mint));
+    let wlt = wallet(ctx).await;
+    let mut eur = MockUnitPocket::new();
+    eur.expect_balance().returning(move |infos| {
+        infos
+            .get(&kid)
+            .map(|_| crate::pocket::PocketBalance::default())
+            .ok_or(Error::UnknownKeysetId(kid))
+    });
+    let mut slot = maintenance_test_slot(eur);
+    let mut journal = MockMigrationJournalRepository::new();
+    journal.expect_load().returning(|| Ok(HashMap::new()));
+    slot.journal = Arc::new(journal);
+    wlt.write().await.pockets = Pockets::new(
+        CurrencyUnit::Eur,
+        PocketSlots::from([(CurrencyUnit::Eur, slot)]),
+    );
+
+    let wlt = wlt.read().await;
+    for _ in 0..2 {
+        wlt.balance().await.unwrap();
+        assert!(
+            wlt.get_wallet_mint_keyset_infos()
+                .await
+                .unwrap()
+                .contains_key(&kid)
+        );
+    }
 }
 
 #[tokio::test]
@@ -7196,7 +7288,8 @@ async fn wallet_balances_include_only_their_own_journal() {
     let wlt = wallet(wallet_ctx()).await;
     {
         let mut w = wlt.write().await;
-        w.mint_keyset_infos = HashMap::from([(sat_info.id, sat_info), (eur_info.id, eur_info)]);
+        *w.mint_keyset_infos.get_mut().unwrap() =
+            HashMap::from([(sat_info.id, sat_info), (eur_info.id, eur_info)]);
         w.pockets = Pockets::new(
             CurrencyUnit::Sat,
             PocketSlots::from([
@@ -9801,6 +9894,31 @@ async fn a_unit_the_mint_added_opens_its_pocket_on_receipt() {
     wlt.receive_token(token, 123).await.unwrap();
 
     assert!(wlt.pockets.get(&CurrencyUnit::Eur).is_ok());
+}
+
+#[tokio::test]
+async fn a_payment_without_proofs_opens_no_pocket() {
+    let wlt = wallet(wallet_ctx()).await;
+    let wlt = wlt.read().await;
+    let res = wlt
+        ._receive_proofs(
+            &HashMap::new(),
+            vec![],
+            CurrencyUnit::Eur,
+            url::Url::from_str("https://alpha.test").unwrap(),
+            Some((ConnectedMintsResponse { mints: vec![] }, HashMap::new())),
+            123,
+            None,
+            PaymentType::Contact,
+            TransactionStatus::Settled,
+            None,
+            None,
+            None,
+        )
+        .await;
+
+    assert!(matches!(res, Err(Error::EmptyToken(_))));
+    assert!(wlt.pockets.get(&CurrencyUnit::Eur).is_err());
 }
 
 #[tokio::test]

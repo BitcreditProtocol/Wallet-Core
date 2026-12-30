@@ -214,7 +214,7 @@ impl WalletApi for super::Wallet {
             network: self.network,
             unit: self.unit(),
             mint: self.client.mint_url().to_owned(),
-            mint_keyset_infos: self.mint_keyset_infos.clone(),
+            mint_keyset_infos: self.known_keyset_infos(),
             clowder_id: self.clowder_id,
             pub_key: self.pub_key,
             betas: self.betas(),
@@ -866,21 +866,14 @@ impl WalletApi for super::Wallet {
 
         tracing::info!("Exchanging proofs offline");
         let mut reheaded = false;
-        let (exchanged, mut swapped) = loop {
+        let (mut exchanged, mut swapped) = loop {
             let mut exchanged = Vec::new();
             let mut unexchanged = 0;
             let mut maybe_received = false;
             let mut at_substitute = false;
             let mut swapped = false;
             for (unit, slot) in self.pockets.iter() {
-                let mut journal: Vec<_> = slot
-                    .journal
-                    .load()
-                    .await?
-                    .into_iter()
-                    .filter(|(_, e)| e.header == header)
-                    .collect();
-                journal.sort_by_key(|(y, _)| *y);
+                let journal = Self::journaled_under(&slot, &header).await?;
                 swapped |= journal
                     .iter()
                     .any(|(_, e)| e.state == MigrationJournalState::Swapped);
@@ -888,13 +881,14 @@ impl WalletApi for super::Wallet {
                     .iter()
                     .any(|(_, e)| matches!(e.state, MigrationJournalState::Exchanged(_)));
 
+                if !offered.contains(&unit) {
+                    continue;
+                }
                 let outcome = self
                     .exchange_journal(&slot, substitute.as_ref(), &header, journal)
                     .await?;
                 at_substitute |= !outcome.ys.is_empty();
-                if offered.contains(&unit) {
-                    unexchanged += outcome.unexchanged;
-                }
+                unexchanged += outcome.unexchanged;
                 maybe_received |= outcome.maybe_received;
                 exchanged.push((unit, slot, outcome));
             }
@@ -936,6 +930,17 @@ impl WalletApi for super::Wallet {
             header = fresh;
             reheaded = true;
         };
+        for (unit, slot) in self
+            .pockets
+            .iter()
+            .filter(|(unit, _)| !offered.contains(unit))
+        {
+            let journal = Self::journaled_under(&slot, &header).await?;
+            let outcome = self
+                .exchange_journal(&slot, substitute.as_ref(), &header, journal)
+                .await?;
+            exchanged.push((unit, slot, outcome));
+        }
 
         let keysets_info = util::keyset_infos(substitute.as_ref()).await?;
         let clowder_id = substitute.get_clowder_id().await?;

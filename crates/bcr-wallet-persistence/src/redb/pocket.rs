@@ -801,12 +801,14 @@ impl PocketDB {
             };
             let holds_funds = [
                 Self::PROOF_BASE_DB_NAME,
+                Self::FOREIGN_MINT_PROOF_BASE_DB_NAME,
+                Self::COMMITMENT_BASE_DB_NAME,
                 Self::EXCHANGE_RECORD_BASE_DB_NAME,
                 Self::MIGRATION_JOURNAL_BASE_DB_NAME,
             ]
             .contains(&name);
             if holds_funds
-                && !matches!(unit, CurrencyUnit::Custom(_))
+                && ecash::CurrencyUnit::try_from(unit.clone()).is_ok()
                 && !read_txn.open_untyped_table(table)?.is_empty()?
             {
                 units.insert(unit);

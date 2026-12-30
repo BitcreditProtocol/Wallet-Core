@@ -136,7 +136,7 @@ pub struct Wallet {
     this: Weak<RwLock<Wallet>>,
     network: bitcoin::Network,
     client: Arc<dyn ClowderMintConnector>,
-    mint_keyset_infos: HashMap<ecash::Id, KeySetInfo>,
+    mint_keyset_infos: std::sync::Mutex<HashMap<ecash::Id, KeySetInfo>>,
     betas: Vec<(WalletBeta, Arc<dyn ClowderMintConnector>)>,
     tx_repo: Arc<dyn TransactionRepository>,
     contact_repo: Arc<dyn ContactStoreApi>,
@@ -206,7 +206,7 @@ impl Wallet {
                 this: this.clone(),
                 network,
                 client,
-                mint_keyset_infos,
+                mint_keyset_infos: std::sync::Mutex::new(mint_keyset_infos),
                 tx_repo,
                 contact_repo,
                 payment_request_repo,
@@ -992,6 +992,21 @@ impl Wallet {
         Ok(())
     }
 
+    async fn journaled_under(
+        slot: &PocketSlot,
+        header: &MigrationJournalHeader,
+    ) -> Result<Vec<(cashu::PublicKey, MigrationJournalEntry)>> {
+        let mut journal: Vec<_> = slot
+            .journal
+            .load()
+            .await?
+            .into_iter()
+            .filter(|(_, e)| &e.header == header)
+            .collect();
+        journal.sort_by_key(|(y, _)| *y);
+        Ok(journal)
+    }
+
     /// Exchanges the pending proofs of one pocket's journal, and unlocks those exchanged before
     async fn exchange_journal(
         &self,
@@ -1126,11 +1141,17 @@ impl Wallet {
             in_tx.entry(tx.unit).or_default().extend(tx.ys);
         }
         let empty = HashSet::new();
+        let mut first_error = None;
         for (unit, slot) in self.pockets.iter() {
-            self.recover_held_in_slot(&unit, &slot, in_tx.get(&unit).unwrap_or(&empty))
-                .await?;
+            if let Err(e) = self
+                .recover_held_in_slot(&unit, &slot, in_tx.get(&unit).unwrap_or(&empty))
+                .await
+            {
+                tracing::error!("Error recovering held proofs for pocket {unit}: {e}");
+                first_error.get_or_insert(e);
+            }
         }
-        Ok(())
+        first_error.map_or(Ok(()), Err)
     }
 
     async fn recover_held_in_slot(
@@ -1523,15 +1544,23 @@ impl Wallet {
             .ok_or(Error::BetaNotFound(beta_id.to_string()))
     }
 
+    fn known_keyset_infos(&self) -> HashMap<ecash::Id, KeySetInfo> {
+        self.mint_keyset_infos.lock().unwrap().clone()
+    }
+
     async fn get_wallet_mint_keyset_infos(&self) -> Result<HashMap<ecash::Id, KeySetInfo>> {
         Ok(match self.client.get_mint_keysets().await {
-            Ok(infos) => infos.into_iter().map(|k| (k.id, k)).collect(),
+            Ok(infos) => {
+                let infos: HashMap<_, _> = infos.into_iter().map(|k| (k.id, k)).collect();
+                *self.mint_keyset_infos.lock().unwrap() = infos.clone();
+                infos
+            }
             Err(e) => {
+                let known = self.known_keyset_infos();
                 tracing::warn!(
-                    "Couldn't fetch mint keysets for wallet mint - falling back to config: {:?}, {e}",
-                    &self.mint_keyset_infos
+                    "Couldn't fetch mint keysets for wallet mint - falling back to config: {known:?}, {e}"
                 );
-                self.mint_keyset_infos.clone()
+                known
             }
         })
     }
@@ -1567,10 +1596,8 @@ impl Wallet {
             journaled.insert(unit.clone(), entries);
         }
 
-        match self
-            .balances_with(&journaled, &self.mint_keyset_infos)
-            .await
-        {
+        let known = self.known_keyset_infos();
+        match self.balances_with(&journaled, &known).await {
             Ok(balances) => Ok(balances),
             Err(_) => {
                 let keysets_info = self.get_wallet_mint_keyset_infos().await?;
@@ -2165,6 +2192,9 @@ impl Wallet {
         mint: &url::Url,
         active_infos: &HashMap<ecash::Id, KeySetInfo>,
     ) -> Result<()> {
+        if proofs.is_empty() {
+            return Err(Error::EmptyToken(mint.to_string()));
+        }
         let kids: HashSet<ecash::Id> = proofs.iter().map(|p| p.keyset_id.into()).collect();
         for kid in kids {
             let issued: CurrencyUnit = match active_infos.get(&kid) {
@@ -2946,8 +2976,14 @@ impl Wallet {
     pub async fn dev_mode_detailed_balance(&self) -> Result<Vec<WalletDetailedBalanceEntry>> {
         let keysets_info = self.get_wallet_mint_keyset_infos().await?;
 
+        let offered = held_units(self.pockets.default_unit(), &keysets_info);
+
         let mut res = Vec::new();
-        for (unit, slot) in self.pockets.iter() {
+        for (unit, slot) in self
+            .pockets
+            .iter()
+            .filter(|(unit, _)| offered.contains(unit))
+        {
             let detailed_balance = slot.pocket.dev_mode_detailed_balance(&keysets_info).await?;
             for (kid, (final_expiry, amount)) in detailed_balance.into_iter() {
                 res.push(WalletDetailedBalanceEntry {
