@@ -117,8 +117,8 @@ pub fn build_pocket_dbs(
 mod tests {
     use super::*;
     use crate::{
-        MigrationJournalHeader, MigrationJournalRepository, MintMeltRepository, PocketRepository,
-        test_utils::tests::test_pub_key,
+        ExchangeRecord, MigrationJournalHeader, MigrationJournalRepository, MintMeltRepository,
+        PocketRepository, test_utils::tests::test_pub_key,
     };
     use ::redb::{
         Builder, ReadableDatabase, ReadableTable, TableDefinition, backends::InMemoryBackend,
@@ -127,6 +127,7 @@ mod tests {
         cashu::{Amount, SecretKey},
         core_tests,
     };
+    use bcr_wallet_core::types::{ForeignMintProof, ForeignMintProofReason};
     use std::collections::BTreeSet;
 
     fn test_database() -> Arc<Database> {
@@ -201,6 +202,60 @@ mod tests {
         .unwrap();
         assert!(sat.load().await.unwrap().contains_key(&y));
         assert!(eur.load().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stored_units_are_the_supported_ones_with_funds_or_an_open_exchange() {
+        let db = test_database();
+        let open = |wallet_id: &str, unit: CurrencyUnit| {
+            build_pocket_dbs(wallet_id, &unit, db.clone(), test_seed())
+                .unwrap()
+                .0
+        };
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8u64)]);
+        for (wallet_id, unit) in [
+            ("wallet-1", CurrencyUnit::Sat),
+            ("wallet-1", CurrencyUnit::Custom("crsat".to_owned())),
+            ("wallet-1", CurrencyUnit::Custom("gbp".to_owned())),
+            ("wallet-2", CurrencyUnit::Msat),
+        ] {
+            let pocket = open(wallet_id, unit);
+            pocket.store_new(proofs[0].clone()).await.unwrap();
+        }
+        let record = ExchangeRecord {
+            hash_lock: bitcoin::hashes::Hash::hash(b"open exchange"),
+            refund_secret: bitcoin::secp256k1::SecretKey::from_slice(&[7; 32]).unwrap(),
+            alpha_inputs: proofs.clone(),
+            premints: HashMap::new(),
+            alpha_url: "https://alpha.test".parse().unwrap(),
+            alpha_clowder_id: test_pub_key(),
+            locktime: 1_234,
+            locked_proofs: None,
+        };
+        let hash_lock = record.hash_lock;
+        let usd = open("wallet-1", CurrencyUnit::Usd);
+        usd.store_exchange_record(record).await.unwrap();
+        open("wallet-1", CurrencyUnit::Eur);
+
+        let gbp = CurrencyUnit::Custom("gbp".to_owned());
+        let stored = || pocket::PocketDB::stored_units(&db, "wallet-1").unwrap();
+        let refunded = BTreeSet::from([CurrencyUnit::Sat, CurrencyUnit::Usd, gbp.clone()]);
+        assert_eq!(stored(), refunded);
+        let refund = ForeignMintProof {
+            clowder_id: test_pub_key(),
+            proof: proofs[0].clone(),
+            reason: ForeignMintProofReason::ExchangeRefund {
+                alpha_url: "https://alpha.test".parse().unwrap(),
+            },
+        };
+        let y = usd.store_foreign_mint_proof(refund).await.unwrap();
+        usd.delete_exchange_record(hash_lock).await.unwrap();
+        assert_eq!(stored(), refunded);
+        usd.delete_foreign_mint_proofs(test_pub_key(), vec![y])
+            .await
+            .unwrap();
+        assert_eq!(stored(), BTreeSet::from([CurrencyUnit::Sat, gbp]));
     }
 
     #[tokio::test]

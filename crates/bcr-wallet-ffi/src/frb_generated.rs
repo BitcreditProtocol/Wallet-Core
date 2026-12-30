@@ -3605,10 +3605,12 @@ impl SseDecode for crate::api::FeesByMonth {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_year = <i32>::sse_decode(deserializer);
         let mut var_month = <u32>::sse_decode(deserializer);
+        let mut var_unit = <String>::sse_decode(deserializer);
         let mut var_fees = <crate::api::TransactionFees>::sse_decode(deserializer);
         return crate::api::FeesByMonth {
             year: var_year,
             month: var_month,
+            unit: var_unit,
             fees: var_fees,
         };
     }
@@ -6277,6 +6279,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::FeesByMonth {
         [
             self.year.into_into_dart().into_dart(),
             self.month.into_into_dart().into_dart(),
+            self.unit.into_into_dart().into_dart(),
             self.fees.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -9125,6 +9128,7 @@ impl SseEncode for crate::api::FeesByMonth {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.year, serializer);
         <u32>::sse_encode(self.month, serializer);
+        <String>::sse_encode(self.unit, serializer);
         <crate::api::TransactionFees>::sse_encode(self.fees, serializer);
     }
 }

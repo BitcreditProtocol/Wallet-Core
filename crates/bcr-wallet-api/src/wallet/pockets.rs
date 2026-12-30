@@ -1,7 +1,7 @@
 // ----- standard library imports
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    sync::Arc,
+    sync::{Arc, RwLock},
 };
 // ----- extra library imports
 use bcr_common::{
@@ -53,7 +53,7 @@ pub fn held_units(
 /// The pockets of a wallet, one per currency unit, one of which serves calls that name no unit.
 pub struct Pockets {
     default: CurrencyUnit,
-    slots: PocketSlots,
+    slots: RwLock<BTreeMap<CurrencyUnit, Arc<PocketSlot>>>,
 }
 
 impl Pockets {
@@ -64,19 +64,43 @@ impl Pockets {
             slots.contains_key(&default),
             "no pocket for the default unit {default}"
         );
-        Self { default, slots }
+        let slots = slots
+            .into_iter()
+            .map(|(unit, slot)| (unit, Arc::new(slot)))
+            .collect();
+        Self {
+            default,
+            slots: RwLock::new(slots),
+        }
     }
 
     /// The pocket of `unit`. The one place a unit the wallet does not hold is rejected.
-    pub fn get(&self, unit: &CurrencyUnit) -> Result<&PocketSlot> {
-        self.slots
-            .get(unit)
+    pub fn get(&self, unit: &CurrencyUnit) -> Result<Arc<PocketSlot>> {
+        self.slot(unit)
             .ok_or_else(|| Error::InvalidCurrencyUnit(unit.to_string()))
     }
 
+    pub fn get_or_open(
+        &self,
+        unit: &CurrencyUnit,
+        open: impl FnOnce() -> Result<PocketSlot>,
+    ) -> Result<Arc<PocketSlot>> {
+        let mut slots = self.slots.write().expect("pocket lock");
+        if let Some(slot) = slots.get(unit) {
+            return Ok(slot.clone());
+        }
+        let slot = Arc::new(open()?);
+        slots.insert(unit.clone(), slot.clone());
+        Ok(slot)
+    }
+
+    fn slot(&self, unit: &CurrencyUnit) -> Option<Arc<PocketSlot>> {
+        self.slots.read().expect("pocket lock").get(unit).cloned()
+    }
+
     /// The pocket of onchain mints and melts, which settle in bitcoin whatever the default unit.
-    pub fn onchain(&self) -> Result<&PocketSlot> {
-        self.slots.get(&CurrencyUnit::Sat).ok_or_else(|| {
+    pub fn onchain(&self) -> Result<Arc<PocketSlot>> {
+        self.slot(&CurrencyUnit::Sat).ok_or_else(|| {
             Error::Unsupported("onchain mint and melt need a mint that offers sat".into())
         })
     }
@@ -86,22 +110,26 @@ impl Pockets {
     }
 
     #[cfg(test)]
-    pub(crate) fn default_slot(&self) -> &PocketSlot {
-        self.slots
-            .get(&self.default)
+    pub(crate) fn default_slot(&self) -> Arc<PocketSlot> {
+        self.slot(&self.default)
             .expect("Pockets::new inserts the default slot")
     }
 
     #[cfg(test)]
     pub(crate) fn default_slot_mut(&mut self) -> &mut PocketSlot {
-        self.slots
+        let slots = self.slots.get_mut().expect("pocket lock");
+        let slot = slots
             .get_mut(&self.default)
-            .expect("Pockets::new inserts the default slot")
+            .expect("Pockets::new inserts the default slot");
+        Arc::get_mut(slot).expect("the slot is not in use")
     }
 
     #[cfg(test)]
     pub(crate) fn insert(&mut self, unit: CurrencyUnit, slot: PocketSlot) {
-        self.slots.insert(unit, slot);
+        self.slots
+            .get_mut()
+            .expect("pocket lock")
+            .insert(unit, Arc::new(slot));
     }
 
     /// Rebuilds the selected pockets with a new beta provider, reusing existing
@@ -115,7 +143,7 @@ impl Pockets {
         let mut slots = PocketSlots::new();
 
         for unit in units {
-            let slot = if let Some(existing) = self.slots.get(&unit) {
+            let slot = if let Some(existing) = self.slot(&unit) {
                 PocketSlot {
                     pocket: existing.pocket.with_beta_provider(beta.clone()),
                     journal: existing.journal.clone(),
@@ -130,13 +158,12 @@ impl Pockets {
         Ok(Self::new(self.default.clone(), slots))
     }
 
-    #[cfg(test)]
-    pub(crate) fn units(&self) -> impl Iterator<Item = &CurrencyUnit> {
-        self.slots.keys()
+    pub(crate) fn units(&self) -> impl Iterator<Item = CurrencyUnit> {
+        self.iter().map(|(unit, _)| unit)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&CurrencyUnit, &PocketSlot)> {
-        self.slots.iter()
+    pub fn iter(&self) -> impl Iterator<Item = (CurrencyUnit, Arc<PocketSlot>)> + use<> {
+        self.slots.read().expect("pocket lock").clone().into_iter()
     }
 }
 
@@ -192,9 +219,8 @@ mod tests {
             BTreeMap::from([(CurrencyUnit::Sat, slot()), (CurrencyUnit::Eur, slot())]),
         );
         assert_eq!(pockets.default_unit(), &CurrencyUnit::Eur);
-        let default: *const PocketSlot = pockets.default_slot();
-        let eur: *const PocketSlot = pockets.get(&CurrencyUnit::Eur).unwrap();
-        assert_eq!(default, eur);
+        let eur = pockets.get(&CurrencyUnit::Eur).unwrap();
+        assert!(Arc::ptr_eq(&pockets.default_slot(), &eur));
     }
 
     #[test]

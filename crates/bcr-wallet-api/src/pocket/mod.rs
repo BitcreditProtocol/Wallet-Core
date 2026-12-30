@@ -237,6 +237,10 @@ impl<T> Prepared<T> {
         held.remove(pos).map(|(_, item)| item)
     }
 
+    pub(crate) fn retain(&self, keep: impl Fn(&T) -> bool) {
+        self.0.lock().unwrap().retain(|(_, item)| keep(item));
+    }
+
     pub(crate) fn collect<R>(&self, f: impl Fn(&T) -> R) -> Vec<R> {
         self.0
             .lock()

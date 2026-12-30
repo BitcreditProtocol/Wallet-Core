@@ -2361,6 +2361,7 @@ impl From<bcr_wallet_core::types::TransactionCursor> for TransactionCursor {
 pub struct FeesByMonth {
     pub year: i32,
     pub month: u32,
+    pub unit: String,
     pub fees: TransactionFees,
 }
 
@@ -2369,6 +2370,7 @@ impl From<bcr_wallet_core::types::FeesByMonth> for FeesByMonth {
         FeesByMonth {
             year: value.year,
             month: value.month,
+            unit: value.unit.to_string(),
             fees: value.fees.into(),
         }
     }

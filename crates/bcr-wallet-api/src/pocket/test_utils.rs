@@ -231,6 +231,10 @@ pub mod tests {
                 keysets_info: &HashMap<ecash::Id, KeySetInfo>,
                 client: Arc<dyn ClowderMintConnector>,
             ) -> Result<crate::pocket::unit::CheckPendingMintResult>;
+            async fn finish_reclaims(
+                &self,
+                client: Arc<dyn ClowderMintConnector>,
+            ) -> Result<Vec<(Uuid, crate::pocket::unit::CheckPendingMintResult)>>;
             async fn mint_quotes(&self) -> Result<Vec<bcr_wallet_core::types::MintQuote>>;
             async fn check_pending_commitments(
                 &self,

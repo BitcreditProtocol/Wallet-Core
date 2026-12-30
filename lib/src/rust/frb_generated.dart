@@ -4093,12 +4093,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FeesByMonth dco_decode_fees_by_month(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return FeesByMonth(
       year: dco_decode_i_32(arr[0]),
       month: dco_decode_u_32(arr[1]),
-      fees: dco_decode_transaction_fees(arr[2]),
+      unit: dco_decode_String(arr[2]),
+      fees: dco_decode_transaction_fees(arr[3]),
     );
   }
 
@@ -6695,8 +6696,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_year = sse_decode_i_32(deserializer);
     var var_month = sse_decode_u_32(deserializer);
+    var var_unit = sse_decode_String(deserializer);
     var var_fees = sse_decode_transaction_fees(deserializer);
-    return FeesByMonth(year: var_year, month: var_month, fees: var_fees);
+    return FeesByMonth(
+      year: var_year,
+      month: var_month,
+      unit: var_unit,
+      fees: var_fees,
+    );
   }
 
   @protected
@@ -9561,6 +9568,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.year, serializer);
     sse_encode_u_32(self.month, serializer);
+    sse_encode_String(self.unit, serializer);
     sse_encode_transaction_fees(self.fees, serializer);
   }
 
