@@ -7,11 +7,11 @@
     * Add `default_unit` to `CreateWalletRequest` for `wallet_add` and `wallet_restore`, the unit of calls that name none, sat if not given
     * `wallet_get_currency_unit` returns the default unit
     * Add optional `unit` to `wallet_prepare_pay_by_token`, `wallet_prepare_pay_to_contact`, `wallet_prepare_pay_to_node_id`, `wallet_request_payment_from_contact`, `wallet_request_payment_from_node_id` and `wallet_create_shareable_remote_payment_request`, fails with `InvalidCurrencyUnit` if the wallet does not hold it
-    * `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token in a unit the wallet does not hold
-    * `wallet_migrate_rabid` moves every unit the substitute offers and the others once it does, fails with `DefaultUnitNotInMint` if it lacks the default unit
+    * `wallet_receive` fails with `InvalidCurrencyUnit` instead of `InvalidToken` for a token of its mint in a unit the mint does not offer
+    * `wallet_migrate_rabid` moves every unit, one the substitute does not offer and refuses is kept back and retried
     * `wallet_dev_mode_get_detailed_balance` covers every unit, each entry carries its `unit`
-    * A unit the mint adds gets its pocket the next time the wallet is opened, one it drops is hidden and its e-cash kept
-    * E-cash of another mint is exchanged only once its currency unit is verified
+    * A unit the mint adds gets its pocket when the wallet receives it or is opened, one it drops is hidden and its e-cash kept
+    * E-cash of another mint is exchanged only once its currency unit is verified, also in a unit the wallet's mint does not offer yet
     * Onchain mint and melt always use the sat balance, they fail with `Unsupported` if the wallet holds no sat
     * The payment and payment request methods of `AppState` take a `unit`, `wallet_reclaim_foreign_mint_proofs` returns the amount of each unit (breaking for Rust callers, the FFI is unchanged)
     * CLI: add `--default-unit` to `add_wallet` and `restore_wallet`, `info` lists the balance of each unit

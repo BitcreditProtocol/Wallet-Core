@@ -28,8 +28,15 @@ use bitcoin::{
     secp256k1,
 };
 use borsh::{BorshDeserialize, BorshSerialize};
-use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition, TableError};
-use std::{collections::HashMap, sync::Arc};
+use redb::{
+    Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, TableDefinition, TableError,
+    TableHandle,
+};
+use std::{
+    collections::{BTreeSet, HashMap},
+    str::FromStr,
+    sync::Arc,
+};
 use tokio::task::spawn_blocking;
 
 /// Foreign Mint Proof Key is a composite of the clowder_id and the proof y
@@ -777,6 +784,35 @@ impl PocketDB {
 
     pub fn reservation_table_name(wallet_id: &str, unit: &CurrencyUnit) -> String {
         format!("{wallet_id}_{unit}_{}", Self::RESERVATION_BASE_DB_NAME)
+    }
+
+    pub fn stored_units(db: &Database, wallet_id: &str) -> Result<BTreeSet<CurrencyUnit>> {
+        let prefix = format!("{wallet_id}_");
+        let read_txn = db.begin_read()?;
+        let mut units = BTreeSet::new();
+        for table in read_txn.list_tables()? {
+            let Some((Ok(unit), name)) = table
+                .name()
+                .strip_prefix(&prefix)
+                .and_then(|scoped| scoped.split_once('_'))
+                .map(|(unit, name)| (CurrencyUnit::from_str(unit), name))
+            else {
+                continue;
+            };
+            let holds_funds = [
+                Self::PROOF_BASE_DB_NAME,
+                Self::EXCHANGE_RECORD_BASE_DB_NAME,
+                Self::MIGRATION_JOURNAL_BASE_DB_NAME,
+            ]
+            .contains(&name);
+            if holds_funds
+                && !matches!(unit, CurrencyUnit::Custom(_))
+                && !read_txn.open_untyped_table(table)?.is_empty()?
+            {
+                units.insert(unit);
+            }
+        }
+        Ok(units)
     }
 
     pub fn new(

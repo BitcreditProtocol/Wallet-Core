@@ -28,7 +28,7 @@ use bcr_wallet_core::util::{
 };
 use bcr_wallet_persistence::ContactStoreApi;
 use bcr_wallet_persistence::redb::{
-    Database, build_pocket_dbs, build_pursedbs, build_wallet_dbs, create_db,
+    Database, build_pocket_dbs, build_pursedbs, build_wallet_dbs, create_db, pocket::PocketDB,
 };
 use bcr_wallet_transport::NostrEventChannel;
 use bcr_wallet_transport::nostr;
@@ -1654,6 +1654,9 @@ async fn build_wallet(
         w_cfg.clowder_id,
     )?);
 
+    let mut units = wallet::pockets::held_units(&w_cfg.unit, &w_cfg.mint_keyset_infos);
+    units.extend(PocketDB::stored_units(&db, &w_cfg.wallet_id)?);
+
     // build pockets
     let pocket_factory: Arc<wallet::pockets::PocketFactory> = {
         let wallet_id = w_cfg.wallet_id.clone();
@@ -1677,7 +1680,7 @@ async fn build_wallet(
         })
     };
 
-    let slots = wallet::pockets::held_units(&w_cfg.unit, &w_cfg.mint_keyset_infos)
+    let slots = units
         .into_iter()
         .map(|unit| {
             let slot = pocket_factory(&unit, beta_provider.clone())?;

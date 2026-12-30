@@ -117,8 +117,8 @@ pub fn build_pocket_dbs(
 mod tests {
     use super::*;
     use crate::{
-        MigrationJournalHeader, MigrationJournalRepository, MintMeltRepository, PocketRepository,
-        test_utils::tests::test_pub_key,
+        ExchangeRecord, MigrationJournalHeader, MigrationJournalRepository, MintMeltRepository,
+        PocketRepository, test_utils::tests::test_pub_key,
     };
     use ::redb::{
         Builder, ReadableDatabase, ReadableTable, TableDefinition, backends::InMemoryBackend,
@@ -201,6 +201,48 @@ mod tests {
         .unwrap();
         assert!(sat.load().await.unwrap().contains_key(&y));
         assert!(eur.load().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn stored_units_are_those_with_funds_or_an_open_exchange() {
+        let db = test_database();
+        let open = |wallet_id: &str, unit: CurrencyUnit| {
+            build_pocket_dbs(wallet_id, &unit, db.clone(), test_seed())
+                .unwrap()
+                .0
+        };
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let proofs = core_tests::generate_random_ecash_proofs(&keyset, &[Amount::from(8u64)]);
+        for (wallet_id, unit) in [
+            ("wallet-1", CurrencyUnit::Sat),
+            ("wallet-1", CurrencyUnit::Custom("crsat".to_owned())),
+            ("wallet-2", CurrencyUnit::Msat),
+        ] {
+            let pocket = open(wallet_id, unit);
+            pocket.store_new(proofs[0].clone()).await.unwrap();
+        }
+        let record = ExchangeRecord {
+            hash_lock: bitcoin::hashes::Hash::hash(b"open exchange"),
+            refund_secret: bitcoin::secp256k1::SecretKey::from_slice(&[7; 32]).unwrap(),
+            alpha_inputs: proofs,
+            premints: HashMap::new(),
+            alpha_url: "https://alpha.test".parse().unwrap(),
+            alpha_clowder_id: test_pub_key(),
+            locktime: 1_234,
+            locked_proofs: None,
+        };
+        let hash_lock = record.hash_lock;
+        let usd = open("wallet-1", CurrencyUnit::Usd);
+        usd.store_exchange_record(record).await.unwrap();
+        open("wallet-1", CurrencyUnit::Eur);
+
+        let stored = || pocket::PocketDB::stored_units(&db, "wallet-1").unwrap();
+        assert_eq!(
+            stored(),
+            BTreeSet::from([CurrencyUnit::Sat, CurrencyUnit::Usd])
+        );
+        usd.delete_exchange_record(hash_lock).await.unwrap();
+        assert_eq!(stored(), BTreeSet::from([CurrencyUnit::Sat]));
     }
 
     #[tokio::test]

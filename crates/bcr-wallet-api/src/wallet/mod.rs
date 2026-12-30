@@ -14,7 +14,7 @@ use crate::{
     types::PaymentSummary,
     wallet::{
         api::WalletApi,
-        pockets::{PocketFactory, PocketSlot, Pockets, offered_units},
+        pockets::{PocketFactory, PocketSlot, Pockets, held_units, offered_units},
         types::{
             JournalExchange, PayReference, SwapConfig, SyncReport, SyncedItem, WalletBalance,
             WalletBalances, WalletDetailedBalanceEntry, WalletPaymentType,
@@ -923,23 +923,6 @@ impl Wallet {
         Ok(None)
     }
 
-    /// The units whose proofs move to a substitute with these keysets. A substitute without any
-    /// creates them on exchange, so it is taken to offer the default unit.
-    fn units_moving_to(
-        &self,
-        substitute_infos: &HashMap<ecash::Id, KeySetInfo>,
-    ) -> Result<BTreeSet<CurrencyUnit>> {
-        let default = self.pockets.default_unit();
-        if substitute_infos.is_empty() {
-            return Ok(BTreeSet::from([default.clone()]));
-        }
-        let units = offered_units(substitute_infos);
-        if !units.contains(default) {
-            return Err(Error::DefaultUnitNotInMint(units.into_iter().collect()));
-        }
-        Ok(units)
-    }
-
     /// Journals the proofs of every pocket under `header`. A rehead covers one pocket at a time,
     /// so an interrupted one leaves entries on another header, which are moved back first.
     async fn journal_outage(
@@ -974,17 +957,17 @@ impl Wallet {
         Ok(())
     }
 
-    /// Holds the proofs of units the substitute does not offer in the journal, where
-    /// `recover_held` finds them once it does.
+    /// Holds the proofs of units the substitute does not offer and did not take in the journal,
+    /// where `recover_held` finds them.
     async fn hold_back(
         &self,
         header: &MigrationJournalHeader,
-        moved: &BTreeSet<CurrencyUnit>,
+        offered: &BTreeSet<CurrencyUnit>,
     ) -> Result<()> {
         for (unit, slot) in self
             .pockets
             .iter()
-            .filter(|(unit, _)| !moved.contains(unit))
+            .filter(|(unit, _)| !offered.contains(unit))
         {
             let pending: Vec<_> = slot
                 .journal
@@ -998,7 +981,7 @@ impl Wallet {
                 continue;
             }
             tracing::warn!(
-                "Substitute {} does not offer {unit}: {} proofs stay behind",
+                "Substitute {} did not take {unit}: {} proofs stay behind",
                 header.substitute_url,
                 pending.len()
             );
@@ -1144,7 +1127,7 @@ impl Wallet {
         }
         let empty = HashSet::new();
         for (unit, slot) in self.pockets.iter() {
-            self.recover_held_in_slot(unit, slot, in_tx.get(unit).unwrap_or(&empty))
+            self.recover_held_in_slot(&unit, &slot, in_tx.get(&unit).unwrap_or(&empty))
                 .await?;
         }
         Ok(())
@@ -1236,7 +1219,7 @@ impl Wallet {
         self.swap_exchanged(
             slot.pocket.as_ref(),
             self.client.clone(),
-            &self.mint_keyset_infos,
+            &self.get_wallet_mint_keyset_infos().await?,
             unlocked,
             self.swap_config(),
         )
@@ -1304,7 +1287,7 @@ impl Wallet {
                 | MigrationJournalState::Reclaimed(_) => {
                     let header = entry.header.clone();
                     unlocked.extend(
-                        self.exchange_journaled(slot, self.client.as_ref(), &header, y, entry)
+                        self.exchange_journaled(&slot, self.client.as_ref(), &header, y, entry)
                             .await?,
                     )
                 }
@@ -1573,7 +1556,7 @@ impl Wallet {
                 .await?
                 .into_iter()
                 .filter(|(y, e)| {
-                    !swapped_in.get(unit).is_some_and(|ys| ys.contains(y))
+                    !swapped_in.get(&unit).is_some_and(|ys| ys.contains(y))
                         && matches!(
                             e.state,
                             MigrationJournalState::Pending | MigrationJournalState::Exchanged(_)
@@ -1591,6 +1574,8 @@ impl Wallet {
             Ok(balances) => Ok(balances),
             Err(_) => {
                 let keysets_info = self.get_wallet_mint_keyset_infos().await?;
+                let offered = held_units(self.pockets.default_unit(), &keysets_info);
+                journaled.retain(|unit, _| offered.contains(unit));
                 self.balances_with(&journaled, &keysets_info).await
             }
         }
@@ -1603,10 +1588,9 @@ impl Wallet {
     ) -> Result<WalletBalances> {
         let mut by_unit = BTreeMap::new();
 
-        for (unit, slot) in self.pockets.iter() {
-            let balance = self
-                .balance_with(slot, &journaled[unit], keysets_info)
-                .await?;
+        for (unit, entries) in journaled {
+            let slot = self.pockets.get(unit)?;
+            let balance = self.balance_with(&slot, entries, keysets_info).await?;
             by_unit.insert(unit.clone(), balance);
         }
 
@@ -1785,7 +1769,7 @@ impl Wallet {
         for (unit, slot) in self.pockets.iter() {
             // iterate by pocket and unit
             let pending_ys = pending_txs_ys
-                .get(unit)
+                .get(&unit)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
             match slot
@@ -1855,7 +1839,7 @@ impl Wallet {
         let mut first_error = None;
         for (unit, slot) in self.pockets.iter() {
             match self
-                .reclaim_foreign_mint_proofs_in_slot(unit, slot, all_mints.clone())
+                .reclaim_foreign_mint_proofs_in_slot(&unit, &slot, all_mints.clone())
                 .await
             {
                 Ok(amount) => {
@@ -2077,7 +2061,7 @@ impl Wallet {
             if amount != Amount::ZERO {
                 self.record_reclaim(&tx, amount).await?;
             }
-            self.finish_reclaim(slot, entries).await?;
+            self.finish_reclaim(&slot, entries).await?;
             return Ok(amount);
         }
 
@@ -2122,7 +2106,7 @@ impl Wallet {
             self.record_reclaim(&tx, amount).await?;
         }
         if let Some(entries) = &journaled {
-            self.finish_reclaim(slot, entries).await?;
+            self.finish_reclaim(&slot, entries).await?;
         }
 
         Ok(amount)
@@ -2165,6 +2149,12 @@ impl Wallet {
         self.link_txs(tx.id, reclaim_txid, TransactionLinkReason::Reclaim)
             .await?;
         Ok(())
+    }
+
+    fn beta_provider(&self) -> Result<Arc<dyn crate::pocket::BetaProvider>> {
+        let betas = self.betas.iter().map(|(_, cl)| cl.clone()).collect();
+        let provider = crate::pocket::RandomBetaProvider::new(betas, self.clowder_id)?;
+        Ok(Arc::new(provider))
     }
 
     /// An exchange locks the proofs, so a sender naming the wrong unit is refused before it
@@ -2213,7 +2203,6 @@ impl Wallet {
         contact_node_id: Option<NodeId>,
         nostr_event_id: Option<EventId>,
     ) -> Result<Uuid> {
-        let slot = self.pockets.get(&unit)?;
         let tx_id = match nostr_event_id {
             Some(event_id) => {
                 let id = derived_tx_id(event_id.as_bytes(), b"receive");
@@ -2231,10 +2220,21 @@ impl Wallet {
                 derived_tx_id(&ys.concat(), b"receive")
             }
         };
-        if let Some((_, alpha_keysets_info)) = &intermint_infos {
-            self.check_foreign_unit(&proofs, &unit, &mint, alpha_keysets_info)
-                .await?;
-        }
+        let offered = match &intermint_infos {
+            Some((_, alpha_keysets_info)) => {
+                self.check_foreign_unit(&proofs, &unit, &mint, alpha_keysets_info)
+                    .await?;
+                true
+            }
+            None => offered_units(local_alpha_keysets_info).contains(&unit),
+        };
+        let slot = if offered {
+            self.pockets.get_or_open(&unit, || {
+                (self.pocket_factory)(&unit, self.beta_provider()?)
+            })?
+        } else {
+            self.pockets.get(&unit)?
+        };
         let initial_amount = proofs.total_amount()?;
         let mut proofs = proofs;
 
@@ -2258,7 +2258,7 @@ impl Wallet {
                     tracing::debug!("Online exchange from {}", mint.to_string());
                     (proofs, exchange_hash_lock) = self
                         .online_exchange(
-                            slot,
+                            &slot,
                             proofs,
                             mint,
                             alpha_client,
@@ -2274,7 +2274,7 @@ impl Wallet {
                         .ok_or_else(|| Error::Swap("alpha not offline at substitute".into()))?;
                     let substitute_proofs = self
                         .offline_exchange(
-                            slot,
+                            &slot,
                             substitute_client.as_ref(),
                             proofs,
                             substitute_clowder_id,
@@ -2289,7 +2289,7 @@ impl Wallet {
                     let path = clowder_path.mints[1..].to_vec();
                     (proofs, exchange_hash_lock) = self
                         .online_exchange(
-                            slot,
+                            &slot,
                             substitute_proofs,
                             clowder_path.mints[1].mint.clone(),
                             substitute_client.clone(),
@@ -2554,7 +2554,6 @@ impl Wallet {
         let Some(unit) = token.unit() else {
             return Err(Error::InvalidToken(token_teaser));
         };
-        self.pockets.get(&unit)?;
         let token_mint_url = match token {
             Token::BitcrV4(ref bitcr_token_v4) => from_mint_url(&bitcr_token_v4.mint_url),
             Token::BitcrV5(ref bitcr_token_v5) => {
@@ -2587,6 +2586,9 @@ impl Wallet {
         let is_same_mint = &token_mint_url == self.client.mint_url();
 
         let proofs = if is_same_mint {
+            if !offered_units(&keysets_info).contains(&unit) {
+                self.pockets.get(&unit)?;
+            }
             let keysets: Vec<bcr_common::ecash::KeySetInfo> =
                 keysets_info.values().map(|ks| ks.to_owned()).collect();
             token.proofs(&keysets)?
