@@ -73,7 +73,6 @@ pub struct SwapCommitmentResult {
 pub struct MeltQuoteResult {
     pub quote_id: uuid::Uuid,
     pub expiry: u64,
-    pub amount: bitcoin::Amount,
     pub commitment: secp256k1::schnorr::Signature,
     pub ephemeral_secret: secp256k1::SecretKey,
     pub body_content: String,
@@ -208,7 +207,6 @@ async fn post_melt_quote_onchain_inner(
     Ok(MeltQuoteResult {
         quote_id: response_body.quote,
         expiry: response_body.expiry,
-        amount: response_body.amount,
         commitment,
         ephemeral_secret,
         body_content: content,

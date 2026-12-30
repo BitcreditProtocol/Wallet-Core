@@ -24,13 +24,14 @@
     * Fails when the quote id does not commit to the wallet's quote key
 * Add endpoint `wallet_reclaim_mint` with `WalletMintQuoteRequest` as input, which mints what a settled quote's address received and was not credited for, minus the mint's fee
     * Returns a `WalletReclaimMintResponse` with the created transaction, fails when nothing is left to reclaim
-    * A reclaim whose answer was lost is finished by the next call (DB change, no migration needed: adds the `mint_reclaims` table)
+    * A reclaim whose answer was lost is finished by `run_jobs`, `wallet_check_pending_mints` or the next call (DB change, no migration needed: adds the `mint_reclaims` table)
     * A wallet restored from its seed cannot reclaim, the quote key is stored only in the database
 * Add endpoints `wallet_mint_quotes`, `wallet_mint_quote_status` and `wallet_mint_config`
     * `wallet_mint_quotes` lists the stored mint quotes, `minted` is set once the wallet holds their e-cash
     * `wallet_mint_quote_status` takes a `WalletMintQuoteRequest` and returns the quote's state, its deposits with txid, amount and confirmations, and the reclaimable amount before the fee
     * `wallet_mint_config` returns the minimum amount, quote expiry, required confirmations and reclaim fee
 * An onchain melt spends debit before credit and pays the mint's credit exchange fee on its credit inputs, shown in `fees.melt`
+* A prepared onchain melt is no longer protested before `wallet_melt` sends it, one that is never sent gives back its e-cash once its quote expires
 * Preparing a send, melt or payment no longer replaces an earlier one, `wallet_pay` works for the last 16 of each kind in any order
 * A retried payment or a repeated mint or melt protest no longer records a duplicate transaction
     * A payment that finishes after its protest was recorded adds its fees, amount and memo to that transaction

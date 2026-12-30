@@ -540,6 +540,10 @@ impl WalletApi for super::Wallet {
             let tx_id = self.store_tx(self.mint_tx(qid, qid, mint_result)).await?;
             res.push(tx_id);
         }
+        for (qid, reclaimed) in slot.pocket.finish_reclaims(self.client.clone()).await? {
+            let tx = self.mint_tx(Uuid::new_v4(), qid, reclaimed);
+            res.push(self.store_tx(tx).await?);
+        }
         Ok(res)
     }
 

@@ -103,6 +103,10 @@ pub trait UnitPocketApi: super::PocketApi {
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<CheckPendingMintResult>;
+    async fn finish_reclaims(
+        &self,
+        client: Arc<dyn ClowderMintConnector>,
+    ) -> Result<Vec<(Uuid, CheckPendingMintResult)>>;
     async fn mint_quotes(&self) -> Result<Vec<MintQuote>>;
     async fn protest_mint(
         &self,
@@ -185,7 +189,7 @@ fn credit_fee_on_top(base: u64, debit: u64, ppk: u64) -> Result<u64> {
 
 struct MeltReference {
     rid: Uuid,
-    quote_id: Uuid,
+    commitment: MeltCommitmentRecord,
     reservation: super::Reservation,
 }
 
@@ -199,6 +203,7 @@ pub struct Pocket {
 
     prepared_sends: super::Prepared<SendReference>,
     prepared_melts: super::Prepared<MeltReference>,
+    reclaiming: tokio::sync::Mutex<()>,
     in_flight: InFlight,
 }
 
@@ -247,6 +252,7 @@ impl Pocket {
             beta,
             prepared_sends: Default::default(),
             prepared_melts: Default::default(),
+            reclaiming: Default::default(),
             in_flight: InFlight::default(),
         }
     }
@@ -884,6 +890,67 @@ impl Pocket {
     }
 
     /// Mints what the mint already signed for a reclaim whose answer never arrived.
+    async fn reclaim_quote(
+        &self,
+        qid: Uuid,
+        keysets_info: &HashMap<ecash::Id, KeySetInfo>,
+        client: Arc<dyn ClowderMintConnector>,
+    ) -> Result<CheckPendingMintResult> {
+        let record = self.mdb.load_mint(qid).await?;
+        let wallet_key =
+            secp256k1::Keypair::from_secret_key(secp256k1::SECP256K1, &record.ephemeral_secret);
+        if quote_id(&wallet_key.public_key()) != qid {
+            return Err(Error::MintingError(format!(
+                "quote {qid} does not commit to its wallet key and cannot be reclaimed"
+            )));
+        }
+        let unanswered = self.mdb.load_reclaim(qid).await?;
+        if let Some(premint) = &unanswered
+            && let Some(reclaimed) = self.restore_reclaim(qid, premint, client.as_ref()).await?
+        {
+            return Ok(reclaimed);
+        }
+        let retried = unanswered.is_some();
+        let (mut counters, premint) = match unanswered {
+            Some(premint) => (Counters::new(self.pdb.as_ref()), premint),
+            None => {
+                let (counters, premint) = self
+                    .premint_denominations(keysets_info, client.as_ref())
+                    .await?;
+                counters.mark_sent().await?;
+                self.mdb.store_reclaim(qid, premint.clone()).await?;
+                (counters, premint)
+            }
+        };
+        let request =
+            wire_mint::OnchainMintReclaimRequest::new(qid, premint.blinded_messages(), &wallet_key);
+        let response = match client.post_mint_onchain_reclaim(request).await {
+            Ok(response) => response,
+            Err(e) => {
+                let rejected = matches!(
+                    &e,
+                    Error::ReqwestClient(e) if e.status().is_some_and(|status| status.is_client_error())
+                );
+                if !rejected {
+                    return Err(e);
+                }
+                if retried
+                    && let Some(reclaimed) =
+                        self.restore_reclaim(qid, &premint, client.as_ref()).await?
+                {
+                    return Ok(reclaimed);
+                }
+                self.mdb.delete_reclaim(qid).await?;
+                counters.release().await;
+                return Err(e);
+            }
+        };
+        let proofs = Self::mint_proofs(response.signatures, &premint, client.as_ref()).await?;
+        let reclaimed = self.finish_reclaim(qid, proofs).await?;
+        counters.keep().await?;
+        Ok(reclaimed)
+    }
+
     async fn restore_reclaim(
         &self,
         qid: Uuid,
@@ -1331,6 +1398,9 @@ impl UnitPocketApi for Pocket {
         client: Arc<dyn ClowderMintConnector>,
         swap_config: SwapConfig,
     ) -> Result<Amount> {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp() as u64;
+        self.prepared_melts
+            .retain(|melt| melt.commitment.expiry > now);
         // remove pending transaction ys from pending proofs
         let mut pendings = self.pdb.list_pending().await?;
         let remove_set: HashSet<&cashu::PublicKey> = pending_txs_ys.iter().collect();
@@ -1486,7 +1556,7 @@ impl UnitPocketApi for Pocket {
         .await?;
         let sent_ys: Vec<cdk01::PublicKey> = sending_proofs.keys().cloned().collect();
 
-        let quote_record_amount = async {
+        let quoted = async {
             let proofs: Vec<cashu::Proof> = sending_proofs.values().cloned().collect();
             let attestation = self.beta.attest(&proofs).await?;
             let quote_result = client
@@ -1503,21 +1573,20 @@ impl UnitPocketApi for Pocket {
                 .await?;
             let quote_id = quote_result.quote_id;
             let expiry = quote_result.expiry;
-            let record = MeltCommitmentRecord {
+            let commitment = MeltCommitmentRecord {
                 quote_id,
                 expiry,
                 commitment: quote_result.commitment,
                 ephemeral_secret: quote_result.ephemeral_secret,
                 body_content: quote_result.body_content,
             };
-            self.mdb.store_melt_commitment(record).await?;
             tracing::debug!("Melt committed: {quote_id}");
-            Ok::<_, Error>((quote_id, expiry, quote_result.amount))
+            Ok::<_, Error>(commitment)
         }
         .await;
 
-        let (quote_id, expiry, _) = match quote_record_amount {
-            Ok(r) => r,
+        let commitment = match quoted {
+            Ok(commitment) => commitment,
             Err(e) => {
                 for y in &sent_ys {
                     if let Err(revert_err) = self.pdb.revert_pendingspent_to_unspent(*y).await {
@@ -1533,7 +1602,7 @@ impl UnitPocketApi for Pocket {
         let mut summary = MeltSummary::new();
         summary.unit = self.unit.clone();
         summary.amount = Amount::from(amount);
-        summary.expiry = expiry;
+        summary.expiry = commitment.expiry;
         summary.fees = TransactionFees {
             network: cashu::Amount::from(network_fee),
             // the target already held `melt_fee + credit_fee`, so this cannot overflow
@@ -1542,7 +1611,7 @@ impl UnitPocketApi for Pocket {
         };
         let melt_ref = MeltReference {
             rid: summary.request_id,
-            quote_id,
+            commitment,
             reservation,
         };
         self.prepared_melts.insert(melt_ref.rid, melt_ref);
@@ -1564,26 +1633,27 @@ impl UnitPocketApi for Pocket {
             .take(rid)
             .ok_or(Error::NoPrepareRef(rid))?;
 
-        let record = self.mdb.load_melt_commitment(melt_ref.quote_id).await?;
+        let quote_id = melt_ref.commitment.quote_id;
         let body: wire_melt::MeltQuoteOnchainResponseBody =
-            bcr_common::core::signature::deserialize_borsh_msg(&record.body_content)?;
+            bcr_common::core::signature::deserialize_borsh_msg(&melt_ref.commitment.body_content)?;
         let input_ys: Vec<cashu::PublicKey> =
             body.inputs.inputs.iter().map(|fp| fp.y.into()).collect();
         let sending_proofs = self.pdb.load_proofs(&input_ys).await?;
 
         let inputs: Vec<cdk00::Proof> = sending_proofs.values().cloned().collect();
         let request = wire_melt::MeltOnchainRequest {
-            quote: melt_ref.quote_id,
+            quote: quote_id,
             inputs: inputs
                 .into_iter()
                 .map(ecash::Proof::try_from)
                 .collect::<ecash::Result<_>>()?,
         };
+        self.mdb.store_melt_commitment(melt_ref.commitment).await?;
         let response = client.post_melt_onchain(request).await?;
 
         Ok((
             response.txid,
-            melt_ref.quote_id,
+            quote_id,
             sending_proofs,
             melt_ref.reservation,
         ))
@@ -1697,58 +1767,28 @@ impl UnitPocketApi for Pocket {
         keysets_info: &HashMap<ecash::Id, KeySetInfo>,
         client: Arc<dyn ClowderMintConnector>,
     ) -> Result<CheckPendingMintResult> {
-        let record = self.mdb.load_mint(qid).await?;
-        let wallet_key =
-            secp256k1::Keypair::from_secret_key(secp256k1::SECP256K1, &record.ephemeral_secret);
-        if quote_id(&wallet_key.public_key()) != qid {
-            return Err(Error::MintingError(format!(
-                "quote {qid} does not commit to its wallet key and cannot be reclaimed"
-            )));
-        }
-        let unanswered = self.mdb.load_reclaim(qid).await?;
-        if let Some(premint) = &unanswered
-            && let Some(reclaimed) = self.restore_reclaim(qid, premint, client.as_ref()).await?
-        {
-            return Ok(reclaimed);
-        }
-        let retried = unanswered.is_some();
-        let (mut counters, premint) = match unanswered {
-            Some(premint) => (Counters::new(self.pdb.as_ref()), premint),
-            None => {
-                let (counters, premint) = self
-                    .premint_denominations(keysets_info, client.as_ref())
-                    .await?;
-                counters.mark_sent().await?;
-                self.mdb.store_reclaim(qid, premint.clone()).await?;
-                (counters, premint)
+        let _reclaiming = self.reclaiming.lock().await;
+        self.reclaim_quote(qid, keysets_info, client).await
+    }
+
+    async fn finish_reclaims(
+        &self,
+        client: Arc<dyn ClowderMintConnector>,
+    ) -> Result<Vec<(Uuid, CheckPendingMintResult)>> {
+        let _reclaiming = self.reclaiming.lock().await;
+        let mut reclaimed = Vec::new();
+        for qid in self.mdb.list_mints().await? {
+            if self.mdb.load_reclaim(qid).await?.is_none() {
+                continue;
             }
-        };
-        let request =
-            wire_mint::OnchainMintReclaimRequest::new(qid, premint.blinded_messages(), &wallet_key);
-        let response = match client.post_mint_onchain_reclaim(request).await {
-            Ok(response) => response,
-            Err(e) => {
-                let rejected = matches!(
-                    &e,
-                    Error::ReqwestClient(e) if e.status().is_some_and(|status| status.is_client_error())
-                );
-                if !rejected {
-                    return Err(e);
-                }
-                if retried
-                    && let Some(reclaimed) =
-                        self.restore_reclaim(qid, &premint, client.as_ref()).await?
-                {
-                    return Ok(reclaimed);
-                }
-                self.mdb.delete_reclaim(qid).await?;
-                counters.release().await;
-                return Err(e);
+            match self
+                .reclaim_quote(qid, &HashMap::new(), client.clone())
+                .await
+            {
+                Ok(result) => reclaimed.push((qid, result)),
+                Err(e) => tracing::error!("Could not finish the reclaim of quote {qid}: {e}"),
             }
-        };
-        let proofs = Self::mint_proofs(response.signatures, &premint, client.as_ref()).await?;
-        let reclaimed = self.finish_reclaim(qid, proofs).await?;
-        counters.keep().await?;
+        }
         Ok(reclaimed)
     }
 
@@ -3445,7 +3485,6 @@ mod tests {
         let mut pdb = MockPocketRepository::new();
         let mut connector = MockClowderMintConnector::new();
 
-        // Mock load_melt_commitment
         let ephemeral = secp256k1::Keypair::new_global(&mut secp256k1::rand::thread_rng());
         let commitment_sig = cashu::SecretKey::generate().sign(&[0u8; 32]).unwrap();
         let wallet_key = cashu::PublicKey::from(secp256k1::PublicKey::from_keypair(&ephemeral));
@@ -3466,17 +3505,18 @@ mod tests {
         };
         use bitcoin::base64::{Engine, engine::general_purpose::STANDARD};
         let body_content = STANDARD.encode(borsh::to_vec(&body).unwrap());
-        mdb.expect_load_melt_commitment()
+        let commitment = MeltCommitmentRecord {
+            quote_id,
+            expiry: 999999,
+            commitment: commitment_sig,
+            ephemeral_secret: secp256k1::SecretKey::from_keypair(&ephemeral),
+            body_content,
+        };
+        let mut seq = mockall::Sequence::new();
+        mdb.expect_store_melt_commitment()
             .times(1)
-            .returning(move |_| {
-                Ok(bcr_wallet_persistence::MeltCommitmentRecord {
-                    quote_id,
-                    expiry: 999999,
-                    commitment: commitment_sig,
-                    ephemeral_secret: secp256k1::SecretKey::from_keypair(&ephemeral),
-                    body_content: body_content.clone(),
-                })
-            });
+            .in_sequence(&mut seq)
+            .returning(|_| Ok(()));
 
         pdb.expect_load_proofs()
             .times(1)
@@ -3485,12 +3525,13 @@ mod tests {
         connector
             .expect_post_melt_onchain()
             .times(1)
+            .in_sequence(&mut seq)
             .returning(move |_| Ok(wire_melt::MeltOnchainResponse { txid: tx_id }));
 
         let pocket = pocket(Arc::new(pdb), Arc::new(mdb));
         let melt_ref = MeltReference {
             rid,
-            quote_id,
+            commitment,
             reservation: Default::default(),
         };
         pocket.prepared_melts.insert(rid, melt_ref);
@@ -3550,27 +3591,17 @@ mod tests {
         )
     }
 
-    async fn melt_timed_out(
+    async fn prepared_melt(
         pdb: Arc<bcr_wallet_persistence::redb::pocket::PocketDB>,
+        mdb: MockMintMeltRepository,
         k_infos: &HashMap<ecash::Id, KeySetInfo>,
         proofs: Vec<cdk00::Proof>,
-    ) -> super::Pocket {
+        expiry: u64,
+    ) -> (super::Pocket, MeltSummary) {
         for proof in proofs {
             pdb.store_new(proof).await.unwrap();
         }
         let quote_id = Uuid::new_v4();
-        let stored = Arc::new(Mutex::new(None));
-        let mut mdb = MockMintMeltRepository::new();
-        let record = stored.clone();
-        mdb.expect_store_melt_commitment()
-            .times(1)
-            .returning(move |r| {
-                *record.lock().unwrap() = Some(r);
-                Ok(())
-            });
-        mdb.expect_load_melt_commitment()
-            .times(1)
-            .returning(move |_| Ok(stored.lock().unwrap().clone().unwrap()));
         let mut connector = MockClowderMintConnector::new();
         connector
             .expect_post_melt_quote_onchain()
@@ -3582,8 +3613,7 @@ mod tests {
                     .collect();
                 Ok(MeltQuoteResult {
                     quote_id,
-                    expiry: 999999,
-                    amount,
+                    expiry,
                     commitment: cashu::SecretKey::generate().sign(&[0; 32]).unwrap(),
                     ephemeral_secret: secp256k1::SecretKey::from_keypair(
                         &secp256k1::Keypair::new_global(&mut secp256k1::rand::thread_rng()),
@@ -3610,6 +3640,52 @@ mod tests {
             )
             .await
             .expect("prepare melt works");
+        (pocket, summary)
+    }
+
+    #[tokio::test]
+    async fn an_unpaid_melt_is_not_stored_and_holds_its_proofs_until_its_quote_expires() {
+        let (info, keyset) = core_tests::generate_random_ecash_keyset();
+        let k_infos = test_kinfos(info);
+        for (expiry, freed) in [(u64::MAX, 0), (0, 3)] {
+            let proofs = core_tests::generate_random_ecash_proofs(
+                &keyset,
+                &[Amount::from(4), Amount::from(8), Amount::from(16)],
+            );
+            let mdb = MockMintMeltRepository::new();
+            let (pocket, summary) =
+                prepared_melt(in_memory_pdb(), mdb, &k_infos, proofs, expiry).await;
+
+            let mut connector = MockClowderMintConnector::new();
+            connector
+                .expect_post_check_state()
+                .times(1)
+                .withf(move |req| req.ys.len() == freed)
+                .returning(|_| Ok(vec![]));
+            pocket
+                .recover_pending_stale_proofs(
+                    &[],
+                    &k_infos,
+                    Arc::new(connector),
+                    test_swap_config(),
+                )
+                .await
+                .unwrap();
+            let payable = pocket.prepared_melts.take(summary.request_id).is_some();
+            assert_eq!(payable, freed == 0);
+        }
+    }
+
+    async fn melt_timed_out(
+        pdb: Arc<bcr_wallet_persistence::redb::pocket::PocketDB>,
+        k_infos: &HashMap<ecash::Id, KeySetInfo>,
+        proofs: Vec<cdk00::Proof>,
+    ) -> super::Pocket {
+        let mut mdb = MockMintMeltRepository::new();
+        mdb.expect_store_melt_commitment()
+            .times(1)
+            .returning(|_| Ok(()));
+        let (pocket, summary) = prepared_melt(pdb, mdb, k_infos, proofs, 999999).await;
         let Err(err) = pocket
             .pay_onchain_melt(summary.request_id, Arc::new(unresponsive_mint()))
             .await
@@ -4300,10 +4376,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reclaim_mint_restores_an_unanswered_reclaim() {
+    async fn pending_mints_restore_an_unanswered_reclaim() {
         let (info, mintkeyset) = core_tests::generate_random_ecash_keyset();
         let kid = info.id;
-        let k_infos = test_kinfos(info);
         let keyset = bcr_wallet_core::util::to_keyset(&mintkeyset, None);
         let secret = secp256k1::SecretKey::from_slice(&[1u8; 32]).unwrap();
         let uuid = quote_id(&secp256k1::PublicKey::from_secret_key(
@@ -4323,8 +4398,11 @@ mod tests {
         let mut connector = MockClowderMintConnector::new();
         mdb.expect_load_mint()
             .returning(move |_| Ok(minted_record(uuid, kid, secret)));
+        let answered = Uuid::new_v4();
+        mdb.expect_list_mints()
+            .returning(move || Ok(vec![answered, uuid]));
         mdb.expect_load_reclaim()
-            .returning(move |_| Ok(Some(premint.clone())));
+            .returning(move |qid| Ok((qid == uuid).then(|| premint.clone())));
         mdb.expect_delete_reclaim().times(1).returning(|_| Ok(()));
         connector
             .expect_get_mint_keyset()
@@ -4349,10 +4427,11 @@ mod tests {
             .returning(|p| Ok(p.y().unwrap()));
 
         let res = pocket(Arc::new(pdb), Arc::new(mdb))
-            .reclaim_mint(uuid, &k_infos, Arc::new(connector))
+            .finish_reclaims(Arc::new(connector))
             .await
             .unwrap();
-        assert_eq!(res.amount, Amount::from(10));
+        assert_eq!(res.len(), 1);
+        assert_eq!((res[0].0, res[0].1.amount), (uuid, Amount::from(10)));
     }
 
     #[tokio::test]
@@ -5554,7 +5633,7 @@ mod tests {
             .collect();
 
         let mut pdb = MockPocketRepository::new();
-        let mut mdb = MockMintMeltRepository::new();
+        let mdb = MockMintMeltRepository::new();
         let mut connector = MockClowderMintConnector::new();
 
         let unspent = proofs_by_y.clone();
@@ -5585,7 +5664,6 @@ mod tests {
                 Ok(MeltQuoteResult {
                     quote_id,
                     expiry,
-                    amount: offered_amount,
                     commitment: cashu::SecretKey::generate().sign(&[0; 32]).unwrap(),
                     ephemeral_secret: secp256k1::SecretKey::from_keypair(
                         &secp256k1::Keypair::new_global(&mut secp256k1::rand::thread_rng()),
@@ -5593,10 +5671,6 @@ mod tests {
                     body_content: mock_melt_commitment_body(quote_id, offered_amount.to_sat()),
                 })
             });
-
-        mdb.expect_store_melt_commitment()
-            .times(1)
-            .returning(|_| Ok(()));
 
         let pocket = pocket_with_unit(unit, Arc::new(pdb), Arc::new(mdb));
 
@@ -5623,7 +5697,7 @@ mod tests {
 
         let melt_ref = pocket.prepared_melts.take(summary.request_id).unwrap();
         assert_eq!(melt_ref.rid, summary.request_id);
-        assert_eq!(melt_ref.quote_id, quote_id);
+        assert_eq!(melt_ref.commitment.quote_id, quote_id);
     }
 
     #[tokio::test]
@@ -5740,7 +5814,6 @@ mod tests {
                 Ok(MeltQuoteResult {
                     quote_id,
                     expiry: 999999,
-                    amount: offered,
                     commitment: cashu::SecretKey::generate().sign(&[0; 32]).unwrap(),
                     ephemeral_secret: secp256k1::SecretKey::from_keypair(
                         &secp256k1::Keypair::new_global(&mut secp256k1::rand::thread_rng()),
@@ -5760,19 +5833,9 @@ mod tests {
                 })
             });
         let mut mdb = MockMintMeltRepository::new();
-        let records: Arc<Mutex<HashMap<Uuid, bcr_wallet_persistence::MeltCommitmentRecord>>> =
-            Default::default();
-        let sink = records.clone();
         mdb.expect_store_melt_commitment()
             .times(2)
-            .returning(move |r| {
-                sink.lock().unwrap().insert(r.quote_id, r);
-                Ok(())
-            });
-        let source = records.clone();
-        mdb.expect_load_melt_commitment()
-            .times(2)
-            .returning(move |q| Ok(source.lock().unwrap().get(&q).cloned().unwrap()));
+            .returning(|_| Ok(()));
 
         let connector: Arc<dyn ClowderMintConnector> = Arc::new(connector);
         let pocket = pocket(Arc::new(pdb), Arc::new(mdb));

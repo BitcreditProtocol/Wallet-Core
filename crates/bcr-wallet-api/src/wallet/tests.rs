@@ -9691,7 +9691,7 @@ async fn eur_default_wallet_mints_and_melts_onchain_in_its_sat_pocket() {
     ctx.client
         .expect_mint_url()
         .return_const(url::Url::from_str("https://mint.example").unwrap());
-    ctx.tx_repo.expect_store_tx().times(1).returning(|tx| {
+    ctx.tx_repo.expect_store_tx().times(2).returning(|tx| {
         assert_eq!(tx.unit, CurrencyUnit::Sat);
         Ok((tx.id, true))
     });
@@ -9711,6 +9711,14 @@ async fn eur_default_wallet_mints_and_melts_onchain_in_its_sat_pocket() {
             ys: vec![],
         };
         Ok(BTreeMap::from([(Uuid::new_v4(), minted)]))
+    });
+    sat.expect_finish_reclaims().times(1).returning(|_| {
+        let reclaimed = crate::pocket::unit::CheckPendingMintResult {
+            amount: Amount::from(4),
+            fee: Amount::ZERO,
+            ys: vec![],
+        };
+        Ok(vec![(Uuid::new_v4(), reclaimed)])
     });
     let wlt = wallet(ctx).await;
     wlt.write().await.pockets = Pockets::new(
@@ -9733,7 +9741,7 @@ async fn eur_default_wallet_mints_and_melts_onchain_in_its_sat_pocket() {
         .await
         .unwrap();
     assert_eq!(melt.unit, CurrencyUnit::Sat);
-    assert_eq!(wlt.check_pending_mints().await.unwrap().len(), 1);
+    assert_eq!(wlt.check_pending_mints().await.unwrap().len(), 2);
 }
 
 fn eur_keyset_and_proof(amount: u64) -> (KeySetInfo, cashu::Proof) {
