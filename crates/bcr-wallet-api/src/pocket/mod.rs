@@ -656,7 +656,7 @@ async fn stored_commitment(
     }))
 }
 
-/// Replays the commitment with the given input proofs, else restores its unspent outputs.
+/// Replays the commitment with the given input proofs, else restores it; returns its unspent outputs.
 /// `None` means the mint signed none of them.
 pub(crate) async fn resume_commitment(
     client: &dyn ClowderMintConnector,
@@ -672,6 +672,7 @@ pub(crate) async fn resume_commitment(
         .iter()
         .filter_map(|y| by_y.remove(y))
         .collect();
+    let mut replayed = None;
     if inputs.len() == record.inputs.len() {
         match client
             .post_swap_committed(
@@ -681,7 +682,16 @@ pub(crate) async fn resume_commitment(
             )
             .await
         {
-            Ok(signatures) => return Ok(Some((signatures, record.premints))),
+            Ok(signatures) if signatures.len() == record.outputs.len() => {
+                replayed = Some(record.outputs.iter().cloned().zip(signatures).collect());
+            }
+            Ok(signatures) => {
+                return Err(Error::Swap(format!(
+                    "swap returned {} signatures for {} blinded messages",
+                    signatures.len(),
+                    record.outputs.len()
+                )));
+            }
             Err(
                 e @ (Error::Mint(
                     bcr_common::client::mint::Error::ServiceUnavailable(_)
@@ -694,11 +704,16 @@ pub(crate) async fn resume_commitment(
         }
     }
 
-    let restored = client
-        .post_restore(cashu::RestoreRequest {
-            outputs: record.outputs.clone(),
-        })
-        .await?;
+    let restored: Vec<_> = match replayed {
+        Some(replayed) => replayed,
+        None => {
+            client
+                .post_restore(cashu::RestoreRequest {
+                    outputs: record.outputs.clone(),
+                })
+                .await?
+        }
+    };
     let mut by_output: HashMap<cdk01::PublicKey, (ecash::Id, cdk00::PreMint)> = record
         .premints
         .into_iter()

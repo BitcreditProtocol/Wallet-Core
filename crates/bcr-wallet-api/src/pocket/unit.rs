@@ -2469,6 +2469,9 @@ mod tests {
                     .collect())
             });
 
+        connector
+            .expect_post_check_state()
+            .returning(|req| Ok(proof_states(req, &HashSet::new())));
         let connector: Arc<dyn ClowderMintConnector> = Arc::new(connector);
         let pocket = pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()));
         let tx = receive_tx(Amount::from(24u64));
@@ -3010,6 +3013,9 @@ mod tests {
                     .map(|bm| bcr_common::core::signature::sign_ecash(&keyset, bm).unwrap())
                     .collect())
             });
+        connector
+            .expect_post_check_state()
+            .returning(|req| Ok(proof_states(req, &HashSet::new())));
         let received = pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()))
             .check_pending_commitments(1, Arc::new(connector))
             .await
@@ -3061,6 +3067,41 @@ mod tests {
         };
         assert_eq!(tx.fees.swap, Amount::from(2u64));
         assert!(pdb.list_unspent().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn replayed_commitment_does_not_bring_back_spent_proofs() {
+        let (_, keyset) = core_tests::generate_random_ecash_keyset();
+        let mint_keyset = bcr_wallet_core::util::to_keyset(&keyset, None);
+        let pdb = in_memory_pdb();
+        pdb.store_commitment(expired_commitment(&keyset, true))
+            .await
+            .unwrap();
+
+        let mut connector = MockClowderMintConnector::new();
+        connector
+            .expect_get_mint_keyset()
+            .returning(move |_| Ok(mint_keyset.clone()));
+        connector
+            .expect_post_swap_committed()
+            .times(1)
+            .returning(move |_, outputs, _| {
+                Ok(outputs
+                    .iter()
+                    .map(|bm| bcr_common::core::signature::sign_ecash(&keyset, bm).unwrap())
+                    .collect())
+            });
+        connector.expect_post_check_state().returning(|req| {
+            let spent = req.ys.iter().copied().collect();
+            Ok(proof_states(req, &spent))
+        });
+        pocket(pdb.clone(), Arc::new(MockMintMeltRepository::new()))
+            .check_pending_commitments(1, Arc::new(connector))
+            .await
+            .unwrap();
+
+        assert!(pdb.list_unspent().await.unwrap().is_empty());
+        assert!(pdb.list_commitments().await.unwrap().is_empty());
     }
 
     #[tokio::test]

@@ -37,6 +37,7 @@
     * A payment that finishes after its protest was recorded adds its fees, amount and memo to that transaction
     * `WalletEventKind::PaymentSent` and `PaymentReceived` are emitted once for each transaction
 * A swap or onchain mint quote that is refused or never sent gives back its seed counters, a retry reuses them (DB change, no migration needed: adds the pocket DB `counter_reservations` and `released_counters` tables)
+* An interrupted swap that is recovered after its e-cash was spent no longer adds that e-cash back to the balance
 * `wallet_restore` scans further past unused counters, so it finds funds behind unpaid mint quotes
 * Store wallet betas by clowder node id instead of mint url, so the rabid, offline and substitute quorums count each beta once (breaking DB change)
 
