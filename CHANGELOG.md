@@ -2,6 +2,7 @@
 
 * Add multi-currency support, a wallet holds one pocket for each currency unit its mint's keysets offer
     * `wallet_get_balance` returns `balances` with one `WalletUnitBalance` for each unit (breaking API change)
+    * `fees_by_month` of `wallet_get_transactions` has one entry for each month and `unit` (breaking API change)
     * `wallet_recover_pending_stale_proofs` returns `recovered` with one `WalletUnitAmount` for each unit (breaking API change)
     * Rename `WalletErrorCode.NoDebitCurrencyInMint` to `DefaultUnitNotInMint` (breaking API change)
     * Add `default_unit` to `CreateWalletRequest` for `wallet_add` and `wallet_restore`, the unit of calls that name none, sat if not given

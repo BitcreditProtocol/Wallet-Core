@@ -646,16 +646,19 @@ class EditContactResponse {
 class FeesByMonth {
   final int year;
   final int month;
+  final String unit;
   final TransactionFees fees;
 
   const FeesByMonth({
     required this.year,
     required this.month,
+    required this.unit,
     required this.fees,
   });
 
   @override
-  int get hashCode => year.hashCode ^ month.hashCode ^ fees.hashCode;
+  int get hashCode =>
+      year.hashCode ^ month.hashCode ^ unit.hashCode ^ fees.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -664,6 +667,7 @@ class FeesByMonth {
           runtimeType == other.runtimeType &&
           year == other.year &&
           month == other.month &&
+          unit == other.unit &&
           fees == other.fees;
 }
 

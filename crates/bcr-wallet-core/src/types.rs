@@ -7,6 +7,7 @@ use bcr_common::{
 use bitcoin::{address::NetworkUnchecked, secp256k1};
 use nostr::{event::EventId, types::RelayUrl};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashMap},
     sync::Arc,
 };
@@ -511,12 +512,14 @@ pub struct ListTransactionsResult {
 pub struct FeesByMonth {
     pub year: i32,
     pub month: u32,
+    pub unit: CurrencyUnit,
     pub fees: TransactionFees,
 }
 
-// Sums up fees per month for a given set of transactions
+// Sums up fees per month and unit for a given set of transactions
 pub fn extract_fees_per_month(transactions: &[Transaction]) -> Vec<FeesByMonth> {
-    let mut fees_by_month: BTreeMap<(i32, u32), TransactionFees> = BTreeMap::new();
+    let mut fees_by_month: BTreeMap<(Reverse<(i32, u32)>, CurrencyUnit), TransactionFees> =
+        BTreeMap::new();
 
     for tx in transactions {
         let Ok(dt) = time::OffsetDateTime::from_unix_timestamp(tx.tstamp as i64) else {
@@ -527,7 +530,7 @@ pub fn extract_fees_per_month(transactions: &[Transaction]) -> Vec<FeesByMonth> 
         let month = dt.month() as u32;
 
         fees_by_month
-            .entry((year, month))
+            .entry((Reverse((year, month)), tx.unit.clone()))
             .and_modify(|fees| {
                 fees.swap += tx.fees.swap;
                 fees.network += tx.fees.network;
@@ -538,8 +541,12 @@ pub fn extract_fees_per_month(transactions: &[Transaction]) -> Vec<FeesByMonth> 
 
     fees_by_month
         .into_iter()
-        .rev()
-        .map(|((year, month), fees)| FeesByMonth { year, month, fees })
+        .map(|((Reverse((year, month)), unit), fees)| FeesByMonth {
+            year,
+            month,
+            unit,
+            fees,
+        })
         .collect()
 }
 
@@ -700,6 +707,26 @@ mod tests {
         assert_eq!(result[1].year, 2025);
         assert_eq!(result[1].month, 2);
         assert_eq!(result[1].fees.swap, Amount::from(30));
+    }
+
+    #[test]
+    fn fees_of_different_units_are_not_added_up() {
+        let sat = tx(ts(2025, 2, 1, 12, 0, 0), Amount::from(10));
+        let usd = Transaction {
+            unit: CurrencyUnit::Usd,
+            ..tx(ts(2025, 2, 15, 12, 0, 0), Amount::from(3))
+        };
+        let fees: HashMap<_, _> = extract_fees_per_month(&[sat, usd])
+            .into_iter()
+            .map(|f| (f.unit, f.fees.swap))
+            .collect();
+        assert_eq!(
+            fees,
+            HashMap::from([
+                (CurrencyUnit::Sat, Amount::from(10)),
+                (CurrencyUnit::Usd, Amount::from(3)),
+            ])
+        );
     }
 
     #[test]
