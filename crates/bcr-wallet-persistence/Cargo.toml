@@ -17,7 +17,7 @@ borsh = {workspace = true}
 ciborium = {workspace = true}
 mockall = {workspace = true, optional = true}
 nostr = {workspace = true}
-redb = {version = "4.1.0", optional = true}
+redb = {version = "5.0.0", optional = true}
 serde.workspace = true
 thiserror.workspace = true
 time = {workspace = true}
